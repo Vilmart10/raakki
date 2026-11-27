@@ -62,6 +62,32 @@
   .photoPop { cursor:zoom-in; }
   @keyframes fadeIn { from { opacity:0 } to { opacity:1 } }
   @media (prefers-reduced-motion: reduce) { .photoPop.show { animation:none; } }
+  /* ---------- TV view: for AirPlay mirroring, read from 2–3 m ---------- */
+  body.tv header { padding:4px 0; gap:6px; }
+  body.tv header h1 { font-size:15px; }
+  body.tv header button { padding:5px 10px; font-size:13px; }
+  body.tv .grid { grid-template-columns:repeat(15,minmax(0,1fr)); gap:8px; }
+  body.tv .t-power, body.tv .t-gear, body.tv .t-grade { grid-column:span 5; }
+  body.tv .t-cad, body.tv .t-spd, body.tv .t-hr, body.tv .t-time, body.tv .t-dist { grid-column:span 3; }
+  body.tv .t-avg { display:none; }
+  body.tv .t-power { order:1; } body.tv .t-gear { order:2; } body.tv .t-grade { order:3; }
+  body.tv .t-cad { order:4; } body.tv .t-spd { order:5; } body.tv .t-hr { order:6; } body.tv .t-time { order:7; } body.tv .t-dist { order:8; }
+  body.tv .tile.t-dist .v { font-size:clamp(30px,4.2vw,58px); white-space:nowrap; }
+  body.tv .tile { min-width:0; overflow:hidden; }
+  body.tv .tile.t-dist .u { display:none; }
+  body.tv .t-dist .k::after { content:" (km)"; }
+  body.tv .tile { padding:6px 14px; border-width:2px; }
+  body.tv .tile .k { font-size:15px; font-weight:600; }
+  body.tv .t-power .v, body.tv .t-gear .v { font-size:clamp(64px,11vw,150px); }
+  body.tv .t-grade .gradeRow { flex-direction:column; align-items:stretch; gap:2px; }
+  body.tv .t-grade .v { font-size:clamp(52px,8vw,110px); }
+  body.tv #cvZoom { height:46px; flex:none; }
+  body.tv .tile .v { font-size:clamp(40px,6vw,80px); }
+  body.tv .t-spd .v { color:#fff; }
+  body.tv .routebar { display:none; }
+  body.tv .shift { margin:6px 0 0; }
+  body.tv .shift button { font-size:20px; padding:8px 0; }
+  body.tv .route { margin-top:8px; }
   details { color:var(--dim); font-size:12px; margin-bottom:8px; }
   pre { max-height:140px; overflow:auto; background:var(--panel); padding:8px; border-radius:8px; white-space:pre-wrap; }
   @media (max-width:700px){ .grid{grid-template-columns:repeat(2,1fr);} }
@@ -76,20 +102,21 @@
   <button id="btnDemo">Demo</button>
   <button id="btnRun">▶ Aloita</button>
   <button id="btnFull" title="Koko ruutu">⛶</button>
+  <button id="btnTv" title="TV-näkymä peilaukseen">📺 TV</button>
   <button id="btnMenu">☰ Valikko</button>
   <span id="status" style="color:var(--dim);font-size:13px"></span>
 </header>
 
 <div class="grid">
-  <div class="tile big"><div class="k">Teho <span style="text-transform:none;letter-spacing:0">· tavoite <span id="vTarget">–</span> W</span></div><div class="v"><span id="vPower">–</span><span class="u">W</span></div></div>
-  <div class="tile big gear"><div class="k">Vaihde</div><div class="v"><span id="vGear">–</span><span class="u" id="vRatio"></span></div></div>
-  <div class="tile"><div class="k">Kadenssi</div><div class="v"><span id="vCad">–</span><span class="u">rpm</span></div></div>
-  <div class="tile"><div class="k">Nopeus</div><div class="v"><span id="vSpeed">–</span><span class="u">km/h</span></div></div>
-  <div class="tile"><div class="k">Syke</div><div class="v"><span id="vHr">–</span><span class="u">bpm</span></div></div>
-  <div class="tile"><div class="k">Keskiteho</div><div class="v"><span id="vAvg">–</span><span class="u">W</span></div></div>
-  <div class="tile"><div class="k">Aika</div><div class="v"><span id="vTime">0:00</span></div></div>
-  <div class="tile"><div class="k">Matka</div><div class="v"><span id="vDist">0.00</span><span class="u">km</span></div></div>
-  <div class="tile wide"><div class="k">Kaltevuus</div><div class="gradeRow"><div class="v"><span id="vGrade">0.0</span><span class="u">%</span></div><canvas id="cvZoom"></canvas></div></div>
+  <div class="tile t-power big"><div class="k">Teho <span style="text-transform:none;letter-spacing:0">· tavoite <span id="vTarget">–</span> W</span></div><div class="v"><span id="vPower">–</span><span class="u">W</span></div></div>
+  <div class="tile t-gear big gear"><div class="k">Vaihde</div><div class="v"><span id="vGear">–</span><span class="u" id="vRatio"></span></div></div>
+  <div class="tile t-cad"><div class="k">Kadenssi</div><div class="v"><span id="vCad">–</span><span class="u">rpm</span></div></div>
+  <div class="tile t-spd"><div class="k">Nopeus</div><div class="v"><span id="vSpeed">–</span><span class="u">km/h</span></div></div>
+  <div class="tile t-hr"><div class="k">Syke</div><div class="v"><span id="vHr">–</span><span class="u">bpm</span></div></div>
+  <div class="tile t-avg"><div class="k">Keskiteho</div><div class="v"><span id="vAvg">–</span><span class="u">W</span></div></div>
+  <div class="tile t-time"><div class="k">Aika</div><div class="v"><span id="vTime">0:00</span></div></div>
+  <div class="tile t-dist"><div class="k">Matka</div><div class="v"><span id="vDist">0.00</span><span class="u">km</span></div></div>
+  <div class="tile t-grade wide"><div class="k">Kaltevuus</div><div class="gradeRow"><div class="v"><span id="vGrade">0.0</span><span class="u">%</span></div><canvas id="cvZoom"></canvas></div></div>
 </div>
 
 <div class="routebar">
@@ -150,7 +177,7 @@
 
 <script>
 'use strict';
-const VERSION = 'v0.24';
+const VERSION = 'v0.25';
 document.getElementById('ver').textContent = VERSION;
 document.title = 'RÄÄKKI ' + VERSION;
 // ---------- UUIDs (Bluetooth SIG) ----------
@@ -1117,6 +1144,14 @@ async function importPack(text, fileName) {
 }
 
 try { setBike(localStorage.getItem('polku_bike') || 'road', true); } catch { setBike('road', true); }
+// ---------- TV view ----------
+function setTv(on) {
+  document.body.classList.toggle('tv', on); $('btnTv').classList.toggle('on', on);
+  try { localStorage.setItem('polku_tv', on ? '1' : '0'); } catch {}
+  mapCache = null; lastDraw = 0; render();
+}
+$('btnTv').onclick = () => setTv(!document.body.classList.contains('tv'));
+try { if (localStorage.getItem('polku_tv') === '1') setTv(true); } catch {}
 // ---------- Menu ----------
 const setMenu = open => { document.body.classList.toggle('menuOpen', open); };
 $('btnMenu').onclick = () => setMenu(true);
