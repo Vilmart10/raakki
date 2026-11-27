@@ -55,6 +55,11 @@
   .photoPop img { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; display:block; }
   .photoPop #photoBg { object-fit:cover; filter:blur(24px) brightness(.55); transform:scale(1.1); }
   .photoCap { position:absolute; left:0; right:0; bottom:0; padding:10px 14px; font-size:14px; color:#fff; background:linear-gradient(transparent,#000c); }
+  .photoClose { position:absolute; top:8px; right:8px; z-index:2; padding:6px 12px; background:#0009; border-color:#fff3; }
+  .lightbox { display:none; position:fixed; inset:0; z-index:20; background:#000; cursor:zoom-out; }
+  .lightbox.show { display:block; }
+  .lightbox img { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
+  .photoPop { cursor:zoom-in; }
   @keyframes fadeIn { from { opacity:0 } to { opacity:1 } }
   @media (prefers-reduced-motion: reduce) { .photoPop.show { animation:none; } }
   details { color:var(--dim); font-size:12px; margin-bottom:8px; }
@@ -96,7 +101,7 @@
   <span id="routeInfo"></span>
 </div>
 <div class="route" id="routePanel" style="display:none">
-  <div id="photoPop" class="photoPop"><img id="photoBg" alt="" aria-hidden="true"><img id="photoImg" alt=""><div id="photoCap" class="photoCap"></div></div>
+  <div id="photoPop" class="photoPop"><img id="photoBg" alt="" aria-hidden="true"><img id="photoImg" alt=""><div id="photoCap" class="photoCap"></div><button id="photoClose" class="photoClose" aria-label="Sulje">✕</button></div>
   <div class="cvWrap"><canvas id="cvMap"></canvas></div>
   <div class="cvWrap"><canvas id="cvProfile"></canvas></div>
 </div>
@@ -106,6 +111,7 @@
   <button id="btnUp">+ Raskaampi</button>
 </div>
 
+<div id="lightbox" class="lightbox"><img id="lbImg" alt=""><div id="lbCap" class="photoCap"></div></div>
 <div id="menuBack" class="menuBack"></div>
 <div id="menu" class="menu">
 <div class="menuHead"><b>Valikko</b><button id="btnMenuClose">✕ Sulje</button></div>
@@ -143,7 +149,7 @@
 
 <script>
 'use strict';
-const VERSION = 'v0.22';
+const VERSION = 'v0.23';
 document.getElementById('ver').textContent = VERSION;
 document.title = 'RÄÄKKI ' + VERSION;
 // ---------- UUIDs (Bluetooth SIG) ----------
@@ -1060,7 +1066,19 @@ function nextPhoto() {
   clearTimeout(photoTimer); photoTimer = setTimeout(() => { photoTimer = null; nextPhoto(); }, photoQueue.length >= 2 ? 5000 : PHOTO_SHOW_MS);  // several at one spot → 5 s each
 }
 function hidePhoto() { clearTimeout(photoTimer); photoTimer = null; const el = $('photoPop'); if (el) el.classList.remove('show'); }
-$('photoPop').onclick = () => { photoQueue = []; hidePhoto(); };
+// Tap the pop-up → full screen; the show pauses until the full-screen view is closed.
+let lbPhoto = null;
+$('photoPop').onclick = () => {
+  lbPhoto = { src: $('photoImg').src, cap: $('photoCap').textContent };
+  clearTimeout(photoTimer); photoTimer = null;
+  $('lbImg').src = lbPhoto.src; $('lbCap').textContent = lbPhoto.cap;
+  $('lightbox').classList.add('show');
+};
+$('lightbox').onclick = () => {
+  $('lightbox').classList.remove('show'); lbPhoto = null;
+  photoTimer = setTimeout(() => { photoTimer = null; nextPhoto(); }, 3000);  // a moment to look again, then go on
+};
+$('photoClose').onclick = e => { e.stopPropagation(); photoQueue = []; hidePhoto(); };
 
 async function importPack(text, fileName) {
   const pack = JSON.parse(text);
