@@ -126,7 +126,8 @@
   </label>
   <label>Rattaat <input type="number" id="inFront" value="34" min="20" max="60" style="width:60px"> / <input type="number" id="inCog" value="14" min="10" max="40" style="width:60px"></label>
   <label>Mäet <select id="selDiff"><option value="0.25">25 %</option><option value="0.5" selected>50 %</option><option value="0.75">75 %</option><option value="1">100 %</option></select></label>
-  <label>Massa <input type="number" id="inMass" value="85" min="40" max="150"> kg</label>
+  <label>Pyörä <select id="selBike"><option value="road">Maantie (Endurace)</option><option value="gravel">Gravel (Grizl)</option></select></label>
+  <label>Kokonaismassa <input type="number" id="inMass" value="97" min="50" max="180"> kg</label>
   <label>Kaltevuus <button id="btnGradeDown" style="padding:6px 14px">−</button>
     <input type="range" id="inGrade" min="-8" max="15" step="0.5" value="0">
     <button id="btnGradeUp" style="padding:6px 14px">+</button></label>
@@ -149,7 +150,7 @@
 
 <script>
 'use strict';
-const VERSION = 'v0.23';
+const VERSION = 'v0.24';
 document.getElementById('ver').textContent = VERSION;
 document.title = 'RÄÄKKI ' + VERSION;
 // ---------- UUIDs (Bluetooth SIG) ----------
@@ -162,11 +163,18 @@ const RATIOS = [0.75,0.87,0.99,1.11,1.23,1.38,1.53,1.68,1.86,2.04,2.22,2.40,
 const WHEEL = 2.105; // m, 700x25c
 
 // ---------- Physics ----------
-const P = { g:9.81, rho:1.2, cda:0.32, crr:0.004, eff:0.97 };
+// Rolling resistance and CdA fitted from Martti's own outdoor rides (Strava export, 2017–2026):
+// road = Canyon Endurace with power meter (3 000 windows), gravel = Canyon Grizl, power estimated from HR.
+// Values are "outdoor-equivalent": they include typical wind, road surface and drivetrain losses.
+const BIKES = {
+  road:   { label: 'Maantie (Endurace)', crr: 0.0060, cda: 0.38 },
+  gravel: { label: 'Gravel (Grizl)',     crr: 0.0105, cda: 0.40 },
+};
+const P = { g:9.81, rho:1.2, cda:0.38, crr:0.006, eff:0.976 };
 
 // ---------- State ----------
 const S = {
-  gear: 11, mode: 'vsim', front: 34, cog: 14, k: 1.6, diff: 0.5, steadySince: 0, gradeChangedAt: 0, lastSim: null, grade: 0, mass: 85,
+  gear: 11, mode: 'vsim', front: 34, cog: 14, k: 1.6, diff: 0.5, steadySince: 0, gradeChangedAt: 0, lastSim: null, grade: 0, mass: 97, bike: 'road',
   power: 0, cad: 0, cadEma: 0, hr: null, speed: 0, dist: 0,
   target: null, lastSent: null, lastSentAt: 0, shiftedAt: 0,
   running: false, elapsed: 0, energy: 0, samples: [],
@@ -451,7 +459,19 @@ $('selMode').onchange = e => { S.mode = e.target.value; S.lastSent = null; S.las
 $('selDiff').onchange = e => { S.diff = +e.target.value; pushTarget(true); };
 $('inFront').onchange = e => { S.front = +e.target.value || 34; pushTarget(true); };
 $('inCog').onchange = e => { S.cog = +e.target.value || 14; pushTarget(true); };
-$('inMass').onchange = e => { S.mass = +e.target.value || 85; };
+function setBike(b, fromRoute) {
+  if (!BIKES[b]) b = 'road';
+  S.bike = b; P.crr = BIKES[b].crr; P.cda = BIKES[b].cda; $('selBike').value = b;
+  try { localStorage.setItem('polku_bike', b); } catch {}
+  if (S.route && !fromRoute) {                      // remember the choice for this route
+    const list = loadRoutes(), r = list.find(x => x.name === S.route.name);
+    if (r) { r.bike = b; S.route.bike = b; saveRoutes(list); }
+  }
+  S.lastSim = null; pushTarget(true); render();
+}
+$('selBike').onchange = e => setBike(e.target.value);
+$('inMass').onchange = e => { S.mass = +e.target.value || 97; try { localStorage.setItem('polku_mass', String(S.mass)); } catch {} pushTarget(true); };
+try { const m = +localStorage.getItem('polku_mass'); if (m >= 50 && m <= 180) { S.mass = m; $('inMass').value = m; } } catch {}
 $('inGrade').oninput = e => { S.grade = +e.target.value; S.gradeChangedAt = performance.now(); render(); };
 $('inGrade').onchange = () => pushTarget(true);
 function setGrade(g) { S.gradeChangedAt = performance.now(); S.grade = Math.max(-8, Math.min(15, Math.round(g * 2) / 2)); $('inGrade').value = S.grade; render(); pushTarget(true); }
@@ -639,6 +659,7 @@ function selectRoute(name) {
   $('routeInfo').textContent = S.route ? '' : '';
   mapCache = null;
   if (!S.route) { S.grade = +$('inGrade').value; }
+  if (S.route && S.route.bike) setBike(S.route.bike, true);
   updateRouteGrade(); pushTarget(true); render();
   loadRoutePhotos();
 }
@@ -1095,6 +1116,7 @@ async function importPack(text, fileName) {
   log(`Reittipaketti "${name}": ${(route.len / 1000).toFixed(1)} km, ${photos.length} kuvaa`);
 }
 
+try { setBike(localStorage.getItem('polku_bike') || 'road', true); } catch { setBike('road', true); }
 // ---------- Menu ----------
 const setMenu = open => { document.body.classList.toggle('menuOpen', open); };
 $('btnMenu').onclick = () => setMenu(true);
