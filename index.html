@@ -1,0 +1,1108 @@
+<!DOCTYPE html>
+<html lang="fi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>RÄÄKKI</title>
+<style>
+  :root { --bg:#0e0f11; --panel:#17191c; --line:#2a2d32; --fg:#e8e6e1; --dim:#8a8d93; --acc:#f2b33d; --ok:#5cc28a; --bad:#e0605a; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--fg);
+    font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif; }
+  body { display:flex; flex-direction:column; padding:env(safe-area-inset-top) 12px env(safe-area-inset-bottom); user-select:none; }
+  header { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:10px 0; }
+  header h1 { font-size:18px; margin:0 12px 0 0; letter-spacing:.04em; }
+  button, select, input { font:inherit; color:var(--fg); background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:9px 14px; }
+  button:active { background:#24272b; }
+  button.on { border-color:var(--ok); color:var(--ok); }
+  .dot { width:9px; height:9px; border-radius:50%; background:var(--bad); display:inline-block; margin-right:6px; }
+  .dot.ok { background:var(--ok); }
+  .grid { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; align-content:start; }
+  .tile { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:8px 14px; }
+  .tile .k { font-size:12px; color:var(--dim); text-transform:uppercase; letter-spacing:.08em; }
+  .tile .v { font-size:clamp(28px,5vw,56px); font-weight:600; font-variant-numeric:tabular-nums; line-height:1.1; }
+  .tile .u { font-size:14px; color:var(--dim); margin-left:4px; }
+  .tile.big, .tile.wide { grid-column:span 2; }
+  .gradeRow { display:flex; gap:14px; align-items:center; }
+  .gradeRow .v { min-width:4.2ch; }
+  #cvZoom { flex:1; min-width:0; height:64px; display:block; }
+  .tile.big .v { font-size:clamp(44px,8.5vw,100px); }
+  .gear .v { color:var(--acc); }
+  .route { display:grid; grid-template-columns:1fr 2fr; gap:10px; margin-top:10px; flex:1 1 0; min-height:140px; }
+  .cvWrap { position:relative; min-height:140px; }
+  .route canvas { position:absolute; inset:0; width:100%; height:100%; background:var(--panel); border:1px solid var(--line); border-radius:14px; display:block; }
+  .routebar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:10px; color:var(--dim); font-size:14px; }
+  button:disabled { opacity:.35; }
+  .shift { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:10px 0; }
+  .shift button { font-size:30px; padding:18px 0; border-radius:16px; }
+  .settings { display:flex; gap:14px; flex-wrap:wrap; align-items:center; padding:6px 0 10px; color:var(--dim); font-size:14px; }
+  .settings label { display:flex; gap:6px; align-items:center; }
+  .settings input[type=number] { width:76px; padding:6px 8px; }
+  .settings input[type=range] { width:180px; }
+  .menuBack { display:none; position:fixed; inset:0; background:#0008; z-index:10; }
+  .menu { display:none; position:fixed; left:0; right:0; bottom:0; max-height:78vh; overflow:auto; z-index:11;
+    background:var(--bg); border-top:1px solid var(--line); border-radius:18px 18px 0 0;
+    padding:14px 18px calc(18px + env(safe-area-inset-bottom)); box-shadow:0 -10px 30px #0008; }
+  body.menuOpen .menu, body.menuOpen .menuBack { display:block; }
+  .menuHead { display:flex; justify-content:space-between; align-items:center; }
+  .menu h3 { font-size:12px; color:var(--dim); text-transform:uppercase; letter-spacing:.08em; margin:14px 0 4px; font-weight:500; }
+  .menu pre { max-height:30vh; color:var(--dim); font-size:12px; }
+  #cvMap { cursor:pointer; }
+  .route { position:relative; }
+  .photoPop { display:none; position:absolute; inset:0; z-index:5; background:#000; border-radius:14px; overflow:hidden; cursor:pointer; }
+  .photoPop.show { display:block; animation:fadeIn .6s ease; }
+  .photoPop img { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; display:block; }
+  .photoPop #photoBg { object-fit:cover; filter:blur(24px) brightness(.55); transform:scale(1.1); }
+  .photoCap { position:absolute; left:0; right:0; bottom:0; padding:10px 14px; font-size:14px; color:#fff; background:linear-gradient(transparent,#000c); }
+  @keyframes fadeIn { from { opacity:0 } to { opacity:1 } }
+  @media (prefers-reduced-motion: reduce) { .photoPop.show { animation:none; } }
+  details { color:var(--dim); font-size:12px; margin-bottom:8px; }
+  pre { max-height:140px; overflow:auto; background:var(--panel); padding:8px; border-radius:8px; white-space:pre-wrap; }
+  @media (max-width:700px){ .grid{grid-template-columns:repeat(2,1fr);} }
+</style>
+</head>
+<body>
+<header>
+  <h1>RÄÄKKI <span id="ver" style="color:var(--dim);font-weight:400;font-size:13px"></span></h1>
+  <button id="btnTrainer"><span class="dot" id="dotTrainer"></span>Trainer</button>
+  <button id="btnHr"><span class="dot" id="dotHr"></span>Syke</button>
+  <button id="btnClick"><span class="dot" id="dotClick"></span>Click</button>
+  <button id="btnDemo">Demo</button>
+  <button id="btnRun">▶ Aloita</button>
+  <button id="btnFull" title="Koko ruutu">⛶</button>
+  <button id="btnMenu">☰ Valikko</button>
+  <span id="status" style="color:var(--dim);font-size:13px"></span>
+</header>
+
+<div class="grid">
+  <div class="tile big"><div class="k">Teho <span style="text-transform:none;letter-spacing:0">· tavoite <span id="vTarget">–</span> W</span></div><div class="v"><span id="vPower">–</span><span class="u">W</span></div></div>
+  <div class="tile big gear"><div class="k">Vaihde</div><div class="v"><span id="vGear">–</span><span class="u" id="vRatio"></span></div></div>
+  <div class="tile"><div class="k">Kadenssi</div><div class="v"><span id="vCad">–</span><span class="u">rpm</span></div></div>
+  <div class="tile"><div class="k">Nopeus</div><div class="v"><span id="vSpeed">–</span><span class="u">km/h</span></div></div>
+  <div class="tile"><div class="k">Syke</div><div class="v"><span id="vHr">–</span><span class="u">bpm</span></div></div>
+  <div class="tile"><div class="k">Keskiteho</div><div class="v"><span id="vAvg">–</span><span class="u">W</span></div></div>
+  <div class="tile"><div class="k">Aika</div><div class="v"><span id="vTime">0:00</span></div></div>
+  <div class="tile"><div class="k">Matka</div><div class="v"><span id="vDist">0.00</span><span class="u">km</span></div></div>
+  <div class="tile wide"><div class="k">Kaltevuus</div><div class="gradeRow"><div class="v"><span id="vGrade">0.0</span><span class="u">%</span></div><canvas id="cvZoom"></canvas></div></div>
+</div>
+
+<div class="routebar">
+  <label>Reitti <select id="selRoute"><option value="">Ei reittiä (käsisäätö)</option></select></label>
+  <label><input type="checkbox" id="chkLoop"> Kierrä reittiä</label>
+  <button id="btnAddFit">Lisää reitti (FIT / paketti)</button>
+  <button id="btnDelRoute">Poista reitti</button>
+  <input type="file" id="inFit" style="display:none">
+  <span id="routeInfo"></span>
+</div>
+<div class="route" id="routePanel" style="display:none">
+  <div id="photoPop" class="photoPop"><img id="photoBg" alt="" aria-hidden="true"><img id="photoImg" alt=""><div id="photoCap" class="photoCap"></div></div>
+  <div class="cvWrap"><canvas id="cvMap"></canvas></div>
+  <div class="cvWrap"><canvas id="cvProfile"></canvas></div>
+</div>
+
+<div class="shift">
+  <button id="btnDown">− Kevyempi</button>
+  <button id="btnUp">+ Raskaampi</button>
+</div>
+
+<div id="menuBack" class="menuBack"></div>
+<div id="menu" class="menu">
+<div class="menuHead"><b>Valikko</b><button id="btnMenuClose">✕ Sulje</button></div>
+<h3>Ajo</h3>
+<div class="settings">
+  <label>Tila
+    <select id="selMode">
+      <option value="vsim">Virtuaalivaihteet (sim)</option>
+      <option value="gears">Virtuaalivaihteet (ERG)</option>
+      <option value="sim">Simulaatio ilman vaihteita</option>
+    </select>
+  </label>
+  <label>Rattaat <input type="number" id="inFront" value="34" min="20" max="60" style="width:60px"> / <input type="number" id="inCog" value="14" min="10" max="40" style="width:60px"></label>
+  <label>Mäet <select id="selDiff"><option value="0.25">25 %</option><option value="0.5" selected>50 %</option><option value="0.75">75 %</option><option value="1">100 %</option></select></label>
+  <label>Massa <input type="number" id="inMass" value="85" min="40" max="150"> kg</label>
+  <label>Kaltevuus <button id="btnGradeDown" style="padding:6px 14px">−</button>
+    <input type="range" id="inGrade" min="-8" max="15" step="0.5" value="0">
+    <button id="btnGradeUp" style="padding:6px 14px">+</button></label>
+</div>
+<h3>Tallennus</h3>
+<div class="settings">
+  <button id="btnFit" style="border-color:var(--acc);color:var(--acc)">Tallenna FIT (Strava)</button>
+  <button id="btnSave">Tallenna CSV</button>
+  <button id="btnCopy">Kopioi CSV</button>
+  <button id="btnClear">Tyhjennä</button>
+</div>
+
+<h3>Loki</h3>
+<div class="settings">
+  <button id="btnLogCopy">Kopioi loki</button>
+  <button id="btnLogSave">Tallenna loki</button>
+</div>
+<pre id="log"></pre>
+</div>
+
+<script>
+'use strict';
+const VERSION = 'v0.22';
+document.getElementById('ver').textContent = VERSION;
+document.title = 'RÄÄKKI ' + VERSION;
+// ---------- UUIDs (Bluetooth SIG) ----------
+const FTMS = 0x1826, IBD = 0x2AD2, CP = 0x2AD9, FM_STATUS = 0x2ADA, PWR_RANGE = 0x2AD8;
+const HRS = 0x180D, HRM = 0x2A37;
+
+// ---------- Virtual gearing (24 ratios, approx. Zwift-like spread) ----------
+const RATIOS = [0.75,0.87,0.99,1.11,1.23,1.38,1.53,1.68,1.86,2.04,2.22,2.40,
+                2.61,2.82,3.03,3.24,3.49,3.74,3.99,4.24,4.54,4.84,5.14,5.49];
+const WHEEL = 2.105; // m, 700x25c
+
+// ---------- Physics ----------
+const P = { g:9.81, rho:1.2, cda:0.32, crr:0.004, eff:0.97 };
+
+// ---------- State ----------
+const S = {
+  gear: 11, mode: 'vsim', front: 34, cog: 14, k: 1.6, diff: 0.5, steadySince: 0, gradeChangedAt: 0, lastSim: null, grade: 0, mass: 85,
+  power: 0, cad: 0, cadEma: 0, hr: null, speed: 0, dist: 0,
+  target: null, lastSent: null, lastSentAt: 0, shiftedAt: 0,
+  running: false, elapsed: 0, energy: 0, samples: [],
+  demo: false, connected: false, pwrMin: 0, pwrMax: 1500,
+};
+const $ = id => document.getElementById(id);
+const LOG = [];
+const log = m => {
+  const line = `${new Date().toLocaleTimeString()} ${m}`;
+  LOG.push(line); if (LOG.length > 5000) LOG.splice(0, LOG.length - 5000);
+  const el = $('log'); el.textContent = line + '\n' + el.textContent.slice(0, 6000);
+};
+const setStatus = m => { $('status').textContent = m; };
+
+// ---------- FTMS control point (one command at a time) ----------
+let cpChar = null, cpPending = null, cpBusy = false;
+
+function cpSend(bytes) {
+  if (!cpChar || cpBusy) return Promise.resolve(false);
+  cpBusy = true;
+  return new Promise(resolve => {
+    const done = ok => { clearTimeout(t); cpPending = null; cpBusy = false; resolve(ok); };
+    const t = setTimeout(() => { log(`CP 0x${bytes[0].toString(16)} aikakatkaisu`); done(false); }, 2500);
+    cpPending = { op: bytes[0], done };
+    const buf = new Uint8Array(bytes);
+    const w = cpChar.writeValueWithResponse ? cpChar.writeValueWithResponse(buf) : cpChar.writeValue(buf);
+    w.catch(e => { log('CP kirjoitus epäonnistui: ' + e.message); done(false); });
+  });
+}
+function onCp(e) {
+  const dv = e.target.value;
+  if (dv.getUint8(0) !== 0x80) return;
+  const op = dv.getUint8(1), res = dv.getUint8(2);
+  if (res !== 1) log(`CP 0x${op.toString(16)} vastaus ${res}`);
+  if (cpPending && cpPending.op === op) cpPending.done(res === 1);
+}
+const i16 = v => { v = Math.round(v); return [v & 0xff, (v >> 8) & 0xff]; };
+const cmdRequestControl = () => cpSend([0x00]);
+const cmdStart = () => cpSend([0x07]);
+const cmdTargetPower = w => cpSend([0x05, ...i16(w)]);
+const cmdSim = (gradePct, cw = 0.5 * P.rho * P.cda) => cpSend([0x11, ...i16(0), ...i16(gradePct * 100),
+  Math.round(P.crr / 0.0001), Math.min(255, Math.round(cw / 0.01)) /* Cw = ½·ρ·CdA, kg/m */]);
+
+// ---------- Indoor Bike Data parser ----------
+function parseIBD(dv) {
+  const f = dv.getUint16(0, true); let o = 2; const r = {};
+  if (!(f & 0x0001)) { r.speed = dv.getUint16(o, true) / 100; o += 2; }   // km/h
+  if (f & 0x0002) o += 2;                                                  // avg speed
+  if (f & 0x0004) { r.cad = dv.getUint16(o, true) / 2; o += 2; }           // rpm
+  if (f & 0x0008) o += 2;                                                  // avg cadence
+  if (f & 0x0010) o += 3;                                                  // total distance
+  if (f & 0x0020) o += 2;                                                  // resistance
+  if (f & 0x0040) { r.power = dv.getInt16(o, true); o += 2; }              // W
+  if (f & 0x0080) o += 2;                                                  // avg power
+  if (f & 0x0100) o += 5;                                                  // energy
+  if (f & 0x0200) { r.hr = dv.getUint8(o); o += 1; }
+  return r;
+}
+function onIBD(e) {
+  const r = parseIBD(e.target.value);
+  if (r.power !== undefined) S.power = Math.max(0, r.power);
+  if (r.cad !== undefined) S.cad = r.cad;
+  if (r.hr && !hrDevice) S.hr = r.hr;
+}
+
+// ---------- Connect trainer ----------
+let trainer = null, step = '';
+const errText = e => e ? `${e.name || ''} ${e.message || String(e)}`.trim() : 'tuntematon';
+async function connectTrainer() {
+  if (!navigator.bluetooth) { alert('Selain ei tue Web Bluetoothia. Käytä Chromea (Mac) tai Bluefyä (iPad).'); return; }
+  try {
+    if (!trainer) {
+      step = 'laitevalinta';
+      trainer = await navigator.bluetooth.requestDevice({ filters: [{ services: [FTMS] }] });
+      trainer.addEventListener('gattserverdisconnected', () => {
+        S.connected = false; cpChar = null; cpBusy = false; updateDots(); setStatus('Trainer irti – paina Trainer yhdistääksesi uudelleen');
+      });
+    }
+    setStatus('Yhdistetään ' + (trainer.name || 'traineriin') + '…');
+    step = 'GATT-yhteys';
+    const server = await trainer.gatt.connect();
+    step = 'FTMS-palvelu';
+    const svc = await server.getPrimaryService(FTMS);
+    try {
+      const pr = await (await svc.getCharacteristic(PWR_RANGE)).readValue();
+      S.pwrMin = pr.getInt16(0, true); S.pwrMax = pr.getInt16(2, true);
+      log(`Tehoalue ${S.pwrMin}–${S.pwrMax} W`);
+    } catch { log('Tehoaluetta ei saatu, käytetään oletusta'); }
+    step = 'ohjauspiste';
+    cpChar = await svc.getCharacteristic(CP);
+    cpChar.addEventListener('characteristicvaluechanged', onCp);
+    await cpChar.startNotifications();
+    step = 'tehodata';
+    const ibd = await svc.getCharacteristic(IBD);
+    ibd.addEventListener('characteristicvaluechanged', onIBD);
+    await ibd.startNotifications();
+    try {
+      const st = await svc.getCharacteristic(FM_STATUS);
+      st.addEventListener('characteristicvaluechanged', e => log('Status: ' + [...new Uint8Array(e.target.value.buffer)].map(b => b.toString(16)).join(' ')));
+      await st.startNotifications();
+    } catch {}
+    step = 'Request Control';
+    const ok = await cmdRequestControl();
+    log('Request Control: ' + (ok ? 'OK' : 'ei kuitattu'));
+    await cmdStart();
+    S.connected = true; S.lastSent = null; updateDots();
+    setStatus('Yhdistetty: ' + (trainer.name || 'trainer'));
+    pushTarget(true);
+  } catch (e) { log(`Yhteysvirhe (${step}): ${errText(e)}`); setStatus('Yhteys epäonnistui: ' + step); }
+}
+
+// ---------- Connect heart rate ----------
+let hrDevice = null;
+async function connectHr() {
+  if (!navigator.bluetooth) return;
+  try {
+    hrDevice = hrDevice || await navigator.bluetooth.requestDevice({ filters: [{ services: [HRS] }] });
+    const ch = await (await (await hrDevice.gatt.connect()).getPrimaryService(HRS)).getCharacteristic(HRM);
+    ch.addEventListener('characteristicvaluechanged', e => {
+      const dv = e.target.value; S.hr = (dv.getUint8(0) & 1) ? dv.getUint16(1, true) : dv.getUint8(1);
+    });
+    await ch.startNotifications();
+    hrDevice.addEventListener('gattserverdisconnected', () => { $('dotHr').classList.remove('ok'); });
+    $('dotHr').classList.add('ok');
+  } catch (e) { log('Syke: ' + errText(e)); }
+}
+
+// ---------- Virtual gear → target power ----------
+function resistForce(v, gradePct) {
+  const th = Math.atan(gradePct / 100);
+  return S.mass * P.g * (P.crr * Math.cos(th) + Math.sin(th)) + 0.5 * P.rho * P.cda * v * v;
+}
+function gearSpeed() { return S.cadEma / 60 * RATIOS[S.gear] * WHEEL; } // m/s
+function computeTarget() {
+  const v = gearSpeed();
+  const w = v * resistForce(v, S.mode === 'vsim' ? S.grade * S.diff : S.grade) / P.eff;
+  return Math.round(Math.min(S.pwrMax, Math.max(Math.max(S.pwrMin, 0), w)));
+}
+// --- Virtual gears in simulation mode ---
+// Trainer applies F = M_T·g·(crr + grade) + Cw·v², v = its own (real-gear) wheel speed.
+// Virtual gear q = r_virtual / r_real  →  wanted F_real(v) = q·A + q³·B·v²
+// (A = rolling+gravity force, B = ½ρCdA). S.k adapts slowly so measured ≈ modelled power.
+const CW_CAP = 1.0;
+const M_T = 75; // assumed rider mass inside the trainer's own model (unknown, k absorbs error)
+const realRatio = () => S.front / S.cog;
+function vsimParams() {
+  const q = RATIOS[S.gear] / realRatio(), th = Math.atan(S.grade * S.diff / 100);
+  const A = S.mass * P.g * (P.crr * Math.cos(th) + Math.sin(th)), B = 0.5 * P.rho * P.cda;
+  // Test rides showed the Hub follows large Cw values only partly → cap Cw and
+  // deliver the rest of the air-drag force through grade at the current wheel speed.
+  const cwWanted = S.k * q ** 3 * B, cw = Math.min(CW_CAP, cwWanted);
+  const vReal = Math.max(3, S.cadEma / 60 * realRatio() * WHEEL);
+  const extraF = (cwWanted - cw) * vReal * vReal;
+  const gradeT = Math.max(-15, Math.min(20, ((q * A + extraF) / (M_T * P.g) - P.crr) * 100));
+  return { gradeT: Math.round(gradeT * 100) / 100, cw: Math.round(cw * 100) / 100, q, A, B };
+}
+function adaptK() {
+  const now = performance.now();
+  if (Math.abs(S.cad - S.cadEma) > 4) S.steadySince = now;          // cadence not steady
+  if (S.mode !== 'vsim' || S.cadEma < 60 || S.power < 60 || Math.abs(S.grade) > 0.5) return;
+  if (now - S.shiftedAt < 10000 || now - S.gradeChangedAt < 10000 || now - S.steadySince < 5000) return;
+  const vReal = S.cadEma / 60 * realRatio() * WHEEL;
+  const { q, A, B } = vsimParams();
+  const pred = (q * A + q ** 3 * B * vReal * vReal) * vReal;  // power the model asks for
+  if (pred < 30) return;
+  S.k = Math.max(0.8, Math.min(2.5, S.k * (1 + 0.003 * (pred / S.power - 1))));
+  if (Math.random() < 0.05) try { localStorage.setItem('polku_k', S.k.toFixed(3)); } catch {}
+}
+
+async function pushTarget(force = false) {
+  if (S.demo || !S.connected) return;
+  const now = performance.now();
+  if (S.mode === 'sim') {
+    if (force || S.lastSent !== S.grade) { if (await cmdSim(S.grade)) S.lastSent = S.grade; }
+    return;
+  }
+  if (S.mode === 'vsim') {
+    const p = vsimParams(), l = S.lastSim;
+    const changed = !l || Math.abs(p.gradeT - l.gradeT) >= 0.1 || Math.abs(p.cw - l.cw) >= Math.max(0.01, l.cw * 0.03);
+    if (!(force || (changed && now - S.lastSentAt > 2000))) return;
+    if (await cmdSim(p.gradeT, p.cw)) { S.lastSim = p; S.lastSentAt = performance.now(); }
+    return;
+  }
+  const t = S.target;
+  if (t === null) return;
+  const recentShift = now - S.shiftedAt < 300;
+  const due = force || recentShift || S.lastSent === null ||
+              (now - S.lastSentAt > 1000 && Math.abs(t - S.lastSent) >= 3) || now - S.lastSentAt > 5000;
+  if (!due) return;
+  if (await cmdTargetPower(t)) { S.lastSent = t; S.lastSentAt = performance.now(); }
+}
+function shift(d) {
+  const g = Math.min(RATIOS.length - 1, Math.max(0, S.gear + d));
+  if (g === S.gear) return;
+  S.gear = g; S.shiftedAt = performance.now();
+  if (S.mode === 'gears') S.target = computeTarget();
+  if (S.mode !== 'sim') pushTarget(true);
+  render();
+}
+
+// ---------- Main loop (4 Hz) ----------
+const DT = 0.25;
+function tick() {
+  if (S.demo) {
+    // Demo rider: effort set by the hill (≈190 W on the flat, more uphill, less downhill),
+    // cadence follows from speed and the chosen gear – like a real rider who cannot spin any gear at 90 rpm.
+    const t = performance.now() / 1000;
+    const effort = Math.max(60, Math.min(300, 190 + 12 * S.grade + 15 * Math.sin(t / 11)));
+    const ratio = S.mode === 'sim' ? realRatio() : RATIOS[S.gear];
+    const cadFromSpeed = S.speed / (ratio * WHEEL) * 60;
+    S.cad = Math.max(0, Math.min(115, cadFromSpeed + (Math.random() - .5) * 2));
+    const goal = S.cad < 35 && S.speed > 1 ? effort * 0.7 : effort;       // grinding a too-big gear
+    S.power = Math.max(0, S.power + (goal - S.power) * 0.2 + (Math.random() - .5) * 6);
+    if (S.speed < 0.5 && S.cad < 1) S.cad = 60;                              // pushing off from standstill
+    if (!hrDevice) S.hr = Math.round((S.hr || 100) + ((95 + S.power * 0.3) - (S.hr || 100)) * 0.02);
+  }
+
+  S.cadEma = S.cadEma ? S.cadEma + 0.3 * (S.cad - S.cadEma) : S.cad;
+  S.target = S.mode === 'sim' ? null : computeTarget();
+  adaptK();
+
+  // Bike speed from measured power (with inertia)
+  const v = S.speed, prop = S.power * P.eff / Math.max(v, 1);
+  S.speed = Math.max(0, v + (prop - resistForce(v, S.grade)) / (S.mass + 1) * DT);
+  if (S.speed < 0.05 && S.power < 1) S.speed = 0;
+
+  if (S.route) updateRouteGrade();
+  const moving = S.power > 0 || S.cad > 0 || S.speed > 0.5;
+  if (S.running && moving) {
+    S.elapsed += DT; S.dist += S.speed * DT; S.energy += S.power * DT;
+    if (Math.floor(S.elapsed) !== Math.floor(S.elapsed - DT))
+    {
+      const vp = S.mode === 'vsim' ? vsimParams() : null;
+      const pos = routePos();
+      S.samples.push({ t: new Date().toISOString(), el: Math.floor(S.elapsed), mode: S.mode, gear: S.gear + 1,
+        p: Math.round(S.power), c: Math.round(S.cad), hr: S.hr ?? '', v: (S.speed * 3.6).toFixed(2),
+        d: Math.round(S.dist), g: S.grade, tgt: S.target ?? '', k: S.k.toFixed(3),
+        gT: vp ? vp.gradeT : '', cw: vp ? vp.cw : '',
+        lat: pos ? pos.lat.toFixed(6) : '', lon: pos ? pos.lon.toFixed(6) : '', alt: pos ? pos.alt.toFixed(1) : '', dm: S.dist.toFixed(1) });
+      if (S.samples.length % 10 === 0) try { localStorage.setItem('polku_samples', JSON.stringify(S.samples)); } catch {}
+    }
+  }
+  pushTarget();
+  if (S.mode === 'vsim' && S.running && Math.floor(S.elapsed) % 30 === 0 && Math.floor(S.elapsed) !== Math.floor(S.elapsed - DT)) {
+    const p = vsimParams(); log(`k=${S.k.toFixed(2)} grade=${p.gradeT}% Cw=${p.cw}`);
+  }
+  render();
+}
+
+// ---------- Render ----------
+const fmtTime = s => { s = Math.floor(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+  return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
+function render() {
+  $('vPower').textContent = Math.round(S.power);
+  $('vCad').textContent = Math.round(S.cad);
+  $('vSpeed').textContent = (S.speed * 3.6).toFixed(1);
+  $('vHr').textContent = S.hr ?? '–';
+  $('vGear').textContent = S.mode !== 'sim' ? S.gear + 1 : '–';
+  $('vRatio').textContent = S.mode !== 'sim' ? RATIOS[S.gear].toFixed(2) : '';
+  $('vTarget').textContent = S.target ?? '–';
+  $('vTime').textContent = fmtTime(S.elapsed);
+  $('vDist').textContent = S.route ? (S.dist / 1000).toFixed(1) + '/' + (S.route.len / 1000).toFixed(0) : (S.dist / 1000).toFixed(2);
+  drawRoute();
+  $('vAvg').textContent = S.elapsed > 0 ? Math.round(S.energy / S.elapsed) : '–';
+  $('vGrade').textContent = S.grade.toFixed(1);
+  $('vGrade').parentElement.style.color = gradeColor(S.grade);
+  drawZoom();
+}
+function updateDots() {
+  $('dotTrainer').classList.toggle('ok', S.connected || S.demo);
+  $('btnDemo').classList.toggle('on', S.demo);
+}
+
+// ---------- UI wiring ----------
+$('btnTrainer').onclick = () => { keepAwake(); connectTrainer(); };
+$('btnHr').onclick = connectHr;
+$('btnDemo').onclick = () => { S.demo = !S.demo; updateDots(); setStatus(S.demo ? 'Demotila – ei traineria' : ''); };
+$('btnRun').onclick = () => { S.running = !S.running; $('btnRun').textContent = S.running ? '❚❚ Tauko' : '▶ Jatka'; keepAwake(); };
+$('btnUp').onclick = () => shift(+1);
+$('btnDown').onclick = () => shift(-1);
+$('selMode').onchange = e => { S.mode = e.target.value; S.lastSent = null; S.lastSim = null; pushTarget(true); render(); };
+$('selDiff').onchange = e => { S.diff = +e.target.value; pushTarget(true); };
+$('inFront').onchange = e => { S.front = +e.target.value || 34; pushTarget(true); };
+$('inCog').onchange = e => { S.cog = +e.target.value || 14; pushTarget(true); };
+$('inMass').onchange = e => { S.mass = +e.target.value || 85; };
+$('inGrade').oninput = e => { S.grade = +e.target.value; S.gradeChangedAt = performance.now(); render(); };
+$('inGrade').onchange = () => pushTarget(true);
+function setGrade(g) { S.gradeChangedAt = performance.now(); S.grade = Math.max(-8, Math.min(15, Math.round(g * 2) / 2)); $('inGrade').value = S.grade; render(); pushTarget(true); }
+$('btnGradeDown').onclick = () => setGrade(S.grade - 0.5);
+$('btnGradeUp').onclick = () => setGrade(S.grade + 0.5);
+
+// ---------- Recording export ----------
+const COLS = ['t','el','mode','gear','p','c','hr','v','d','g','tgt','k','gT','cw','lat','lon','alt'];
+function csv() {
+  return '# RÄÄKKI ' + VERSION + ', massa ' + S.mass + ' kg, rattaat ' + S.front + '/' + S.cog + '\n' +
+    COLS.join(',') + '\n' + S.samples.map(r => COLS.map(c => r[c]).join(',')).join('\n') + '\n';
+}
+function fileName() { return 'raakki_' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.csv'; }
+async function shareFile(file) {
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); return true; }
+  } catch (e) { if (e.name === 'AbortError') return false; log('Jako: ' + errText(e)); }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name;
+  document.body.appendChild(a); a.click(); a.remove(); return true;
+}
+$('btnFit').onclick = async () => {
+  if (S.samples.length < 10) { setStatus('Liian lyhyt ajo tallennettavaksi'); return; }
+  if (S.running) { S.running = false; $('btnRun').textContent = '▶ Jatka'; }
+  try {
+    const bytes = buildFit(S.samples.map(s => ({ ...s, d: s.dm ?? s.d })));
+    const name = 'Raakki_' + (S.route ? S.route.name.replace(/\W+/g, '_') + '_' : '') + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.fit';
+    if (await shareFile(new File([bytes], name, { type: 'application/octet-stream' }))) setStatus('FIT tallennettu: ' + name);
+  } catch (e) { log('FIT: ' + errText(e)); setStatus('FIT-tallennus epäonnistui'); }
+};
+$('btnSave').onclick = async () => {
+  if (!S.samples.length) { setStatus('Ei tallennettavaa – paina Aloita'); return; }
+  const file = new File([csv()], fileName(), { type: 'text/csv' });
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); return; }
+  } catch (e) { if (e.name === 'AbortError') return; log('Jako: ' + errText(e)); }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setStatus('CSV ladattu (' + S.samples.length + ' riviä)');
+};
+$('btnCopy').onclick = async () => {
+  try { await navigator.clipboard.writeText(csv()); setStatus('CSV kopioitu leikepöydälle (' + S.samples.length + ' riviä)'); }
+  catch (e) { log('Kopiointi: ' + errText(e)); setStatus('Kopiointi ei onnistunut'); }
+};
+$('btnClear').onclick = () => {
+  if (!confirm('Tyhjennetäänkö tallennettu suoritus?')) return;
+  S.samples = []; S.elapsed = 0; S.dist = 0; S.energy = 0; S.running = false;
+  $('btnRun').textContent = '▶ Aloita';
+  try { localStorage.removeItem('polku_samples'); } catch {}
+  render();
+};
+try { const old = JSON.parse(localStorage.getItem('polku_samples') || '[]');
+  const last = old.length && Date.parse(old[old.length - 1].t);
+  if (last && Date.now() - last < 15 * 60 * 1000) {
+    S.samples = old; const l = old[old.length - 1];
+    S.dist = +(l.dm ?? l.d) || 0; S.elapsed = +l.el || old.length;           // continue where the ride stopped
+    S.energy = old.reduce((e, r) => e + (+r.p || 0), 0);
+    log(`Palautettiin ${old.length} riviä keskeytyneestä ajosta (${(S.dist / 1000).toFixed(2)} km)`); }
+  else localStorage.removeItem('polku_samples'); } catch {}
+document.addEventListener('keydown', e => {
+  // Arrow keys, +/- and PageUp/PageDown (Bluetooth page turners / remotes)
+  if (['ArrowUp', 'ArrowRight', '+', 'PageDown', 'k'].includes(e.key)) { shift(+1); e.preventDefault(); }
+  if (['ArrowDown', 'ArrowLeft', '-', 'PageUp', 'j'].includes(e.key)) { shift(-1); e.preventDefault(); }
+});
+// ---------- Keep screen awake ----------
+// 1) Screen Wake Lock API if the browser has it, 2) fallback: tiny muted looping video (iOS keeps screen on while video plays)
+let wake = null, sleepVideo = null;
+async function keepAwake() {
+  try {
+    if (navigator.wakeLock) {
+      if (!wake) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); log('Näytön lukitus estetty (Wake Lock)'); }
+      return;
+    }
+  } catch (e) { log('Wake Lock: ' + errText(e)); }
+  try {
+    if (!sleepVideo) {
+      sleepVideo = document.createElement('video');
+      Object.assign(sleepVideo, { muted: true, loop: true, playsInline: true });
+      sleepVideo.setAttribute('playsinline', ''); sleepVideo.setAttribute('muted', '');
+      sleepVideo.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0.01;bottom:0;right:0;pointer-events:none';
+      sleepVideo.src = 'data:video/mp4;base64,AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAMvbW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAB9AAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAll0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAB9AAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAABAAAAAQAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAfQAAAAAAABAAAAAAHRbWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAABAAAAAgABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAABfG1pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAATxzdGJsAAAAvHN0c2QAAAAAAAAAAQAAAKxhdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAABAAEABIAAAASAAAAAAAAAABFUxhdmM2MC4zMS4xMDIgbGlieDI2NAAAAAAAAAAAAAAAGP//AAAAMmF2Y0MBZAAK/+EAF2dkAAqs2V7ARAAAAwAEAAADAAg8SJZYAQAEaO+8sP34+AAAAAAQcGFzcAAAAAEAAAABAAAAFGJ0cnQAAAAAAAALdAAAC3QAAAAYc3R0cwAAAAAAAAABAAAAAgAAQAAAAAAUc3RzcwAAAAAAAAABAAAAAQAAABxzdHNjAAAAAAAAAAEAAAABAAAAAgAAAAEAAAAcc3RzegAAAAAAAAAAAAAAAgAAAtEAAAAMAAAAFHN0Y28AAAAAAAAAAQAAA18AAABidWR0YQAAAFptZXRhAAAAAAAAACFoZGxyAAAAAAAAAABtZGlyYXBwbAAAAAAAAAAAAAAAAC1pbHN0AAAAJal0b28AAAAdZGF0YQAAAAEAAAAATGF2ZjYwLjE2LjEwMAAAAAhmcmVlAAAC5W1kYXQAAAK3BgX//7PcRem95tlIt5Ys2CDZI+7veDI2NCAtIGNvcmUgMTY0IHIzMTA4IDMxZTE5ZjkgLSBILjI2NC9NUEVHLTQgQVZDIGNvZGVjIC0gQ29weWxlZnQgMjAwMy0yMDIzIC0gaHR0cDovL3d3dy52aWRlb2xhbi5vcmcveDI2NC5odG1sIC0gb3B0aW9uczogY2FiYWM9MSByZWY9MSBkZWJsb2NrPTE6MDowIGFuYWx5c2U9MHgzOjB4MyBtZT1oZXggc3VibWU9MiBwc3k9MSBwc3lfcmQ9MS4wMDowLjAwIG1peGVkX3JlZj0wIG1lX3JhbmdlPTE2IGNocm9tYV9tZT0xIHRyZWxsaXM9MCA4eDhkY3Q9MSBjcW09MCBkZWFkem9uZT0yMSwxMSBmYXN0X3Bza2lwPTEgY2hyb21hX3FwX29mZnNldD0wIHRocmVhZHM9MSBsb29rYWhlYWRfdGhyZWFkcz0xIHNsaWNlZF90aHJlYWRzPTAgbnI9MCBkZWNpbWF0ZT0xIGludGVybGFjZWQ9MCBibHVyYXlfY29tcGF0PTAgc3RpdGNoYWJsZT0xIGNvbnN0cmFpbmVkX2ludHJhPTAgYmZyYW1lcz0zIGJfcHlyYW1pZD0yIGJfYWRhcHQ9MSBiX2JpYXM9MCBkaXJlY3Q9MSB3ZWlnaHRiPTEgb3Blbl9nb3A9MCB3ZWlnaHRwPTEga2V5aW50PTI1MCBrZXlpbnRfbWluPTEgc2NlbmVjdXQ9NDAgaW50cmFfcmVmcmVzaD0wIHJjX2xvb2thaGVhZD0xMCByYz1jcmYgbWJ0cmVlPTEgY3JmPTIzLjAgcWNvbXA9MC42MCBxcG1pbj0wIHFwbWF4PTY5IHFwc3RlcD00IGlwX3JhdGlvPTEuNDAgYXE9MToxLjAwAIAAAAASZYiEABn/7H/CVX/RApEebX/xAAAACEGaIRiDH/7w';
+      document.body.appendChild(sleepVideo);
+    }
+    if (sleepVideo.paused) { await sleepVideo.play(); log('Näytön lukitus estetty (video)'); }
+  } catch (e) { log('Valvetila: ' + errText(e)); }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && (S.running || S.connected)) keepAwake(); });
+
+// ================= Routes from FIT files =================
+// Minimal FIT decoder: reads 'record' messages (global 20): lat/long, altitude, distance.
+function parseFit(buf) {
+  const dv = new DataView(buf);
+  const hs = dv.getUint8(0), dataSize = dv.getUint32(4, true);
+  if (String.fromCharCode(dv.getUint8(8), dv.getUint8(9), dv.getUint8(10), dv.getUint8(11)) !== '.FIT') throw new Error('Ei FIT-tiedosto');
+  const end = Math.min(hs + dataSize, buf.byteLength), defs = {}, pts = [];
+  let o = hs;
+  const rd = (off, size, base, le) => {
+    switch (size) {
+      case 1: return dv.getUint8(off);
+      case 2: return dv.getUint16(off, le);
+      case 4: return (base === 0x85) ? dv.getInt32(off, le) : dv.getUint32(off, le);
+      default: return null;
+    }
+  };
+  while (o < end) {
+    const h = dv.getUint8(o++);
+    let local, isDef = false;
+    if (h & 0x80) local = (h >> 5) & 3;                 // compressed timestamp header
+    else { local = h & 0x0f; isDef = !!(h & 0x40); }
+    if (isDef) {
+      const hasDev = h & 0x20;
+      o++;                                              // reserved
+      const le = dv.getUint8(o++) === 0;
+      const gnum = dv.getUint16(o, le); o += 2;
+      const n = dv.getUint8(o++), fields = []; let size = 0;
+      for (let i = 0; i < n; i++, o += 3) { const f = { num: dv.getUint8(o), size: dv.getUint8(o + 1), base: dv.getUint8(o + 2), off: size }; size += f.size; fields.push(f); }
+      if (hasDev) { const nd = dv.getUint8(o++); for (let i = 0; i < nd; i++, o += 3) size += dv.getUint8(o + 1); }
+      defs[local] = { gnum, le, fields, size };
+      continue;
+    }
+    const d = defs[local];
+    if (!d) throw new Error('FIT: tuntematon viestityyppi');
+    if (d.gnum === 20) {
+      const r = {};
+      for (const f of d.fields) {
+        if (![0, 1, 2, 5, 78].includes(f.num)) continue;
+        const v = rd(o + f.off, f.size, f.base, d.le);
+        if (v === null) continue;
+        if ((f.num === 0 || f.num === 1) && v !== 0x7fffffff) r[f.num === 0 ? 'lat' : 'lon'] = v * 180 / 2147483648;
+        if (f.num === 2 && v !== 0xffff) r.alt ??= v / 5 - 500;
+        if (f.num === 78 && v !== 0xffffffff) r.alt = v / 5 - 500;
+        if (f.num === 5 && v !== 0xffffffff) r.dist = v / 100;
+      }
+      if (r.lat !== undefined && r.lon !== undefined && r.alt !== undefined) pts.push(r);
+    }
+    o += d.size;
+  }
+  return pts;
+}
+
+const hav = (a, b) => { const R = 6371000, toR = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * toR, dLon = (b.lon - a.lon) * toR;
+  const x = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * toR) * Math.cos(b.lat * toR) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(x)); };
+
+// Resample to fixed 10 m steps, smooth altitude, compute grade.
+function buildRoute(name, pts) {
+  if (pts.length < 10) throw new Error('Tiedostossa ei ole GPS-reittiä');
+  let d = 0; pts[0].d = 0;
+  for (let i = 1; i < pts.length; i++) { d += hav(pts[i - 1], pts[i]); pts[i].d = d; }
+  const STEP = 10, n = Math.floor(d / STEP) + 1, lat = [], lon = [], alt = [];
+  let j = 0;
+  for (let i = 0; i < n; i++) {
+    const x = i * STEP;
+    while (j < pts.length - 2 && pts[j + 1].d < x) j++;
+    const a = pts[j], b = pts[j + 1], t = b.d > a.d ? Math.min(1, Math.max(0, (x - a.d) / (b.d - a.d))) : 0;
+    lat.push(a.lat + (b.lat - a.lat) * t); lon.push(a.lon + (b.lon - a.lon) * t); alt.push(a.alt + (b.alt - a.alt) * t);
+  }
+  const smooth = (arr, w) => arr.map((_, i) => { let s = 0, c = 0;
+    for (let k = Math.max(0, i - w); k <= Math.min(arr.length - 1, i + w); k++) { s += arr[k]; c++; } return s / c; });
+  const altS = smooth(alt, 5);                        // ±50 m
+  const grade = altS.map((_, i) => { const a = Math.max(0, i - 3), b = Math.min(n - 1, i + 3);
+    return b > a ? Math.max(-15, Math.min(15, (altS[b] - altS[a]) / ((b - a) * STEP) * 100)) : 0; });
+  const g2 = smooth(grade, 2);
+  let asc = 0; for (let i = 1; i < n; i++) asc += Math.max(0, altS[i] - altS[i - 1]);
+  const r5 = v => Math.round(v * 1e5) / 1e5, r1 = v => Math.round(v * 10) / 10;
+  return { name, len: (n - 1) * STEP, step: STEP, asc: Math.round(asc),
+    lat: lat.map(r5), lon: lon.map(r5), alt: altS.map(r1), grade: g2.map(r1) };
+}
+
+// ---------- Storage ----------
+const loadRoutes = () => { try { return JSON.parse(localStorage.getItem('polku_routes') || '[]'); } catch { return []; } };
+function saveRoutes(list) { try { localStorage.setItem('polku_routes', JSON.stringify(list)); return true; }
+  catch (e) { alert('Reittiä ei voitu tallentaa selaimen muistiin: ' + errText(e)); return false; } }
+function fillRouteSelect(selectName) {
+  const sel = $('selRoute'); sel.length = 1;
+  for (const r of loadRoutes()) { const o = document.createElement('option'); o.value = r.name;
+    o.textContent = `${r.name} (${(r.len / 1000).toFixed(1)} km, ↑${r.asc} m)`; sel.appendChild(o); }
+  if (selectName !== undefined) sel.value = selectName;
+}
+function selectRoute(name) {
+  S.route = loadRoutes().find(r => r.name === name) || null;
+  $('routePanel').style.display = S.route ? '' : 'none';
+  for (const id of ['btnGradeDown', 'btnGradeUp', 'inGrade']) $(id).disabled = !!S.route;
+  $('btnDelRoute').disabled = !S.route;
+  $('routeInfo').textContent = S.route ? '' : '';
+  mapCache = null;
+  if (!S.route) { S.grade = +$('inGrade').value; }
+  updateRouteGrade(); pushTarget(true); render();
+  loadRoutePhotos();
+}
+$('selRoute').onchange = e => selectRoute(e.target.value);
+$('cvMap').onclick = () => { S.mapZoom = !S.mapZoom; lastDraw = 0; drawRoute(); };
+try { S.loop = localStorage.getItem('polku_loop') === '1'; $('chkLoop').checked = S.loop; } catch {}
+$('chkLoop').onchange = e => { S.loop = e.target.checked; S.lap = 0; try { localStorage.setItem('polku_loop', S.loop ? '1' : '0'); } catch {} updateRouteGrade(); lastDraw = 0; render(); };
+$('btnAddFit').onclick = () => $('inFit').click();
+$('inFit').onchange = async e => {
+  const file = e.target.files[0]; e.target.value = '';
+  if (!file) return;
+  try {
+    const buf = await file.arrayBuffer();
+    if (new Uint8Array(buf)[0] === 0x7b) { await importPack(new TextDecoder().decode(buf), file.name.replace(/\.json$/i, '')); return; }
+    const pts = parseFit(buf);
+    let name = (prompt('Reitin nimi', file.name.replace(/\.fit$/i, '').replace(/_/g, ' ')) || '').trim();
+    if (!name) return;
+    const route = buildRoute(name, pts), list = loadRoutes().filter(r => r.name !== name);
+    list.push(route);
+    if (!saveRoutes(list)) return;
+    fillRouteSelect(name); selectRoute(name);
+    log(`Reitti "${name}": ${(route.len / 1000).toFixed(1)} km, nousua ${route.asc} m, ${pts.length} GPS-pistettä`);
+  } catch (err) { alert('Reitin luku epäonnistui: ' + errText(err)); log('Reitti: ' + errText(err)); }
+};
+$('btnDelRoute').onclick = () => {
+  if (!S.route || !confirm(`Poistetaanko reitti "${S.route.name}"?`)) return;
+  photosDelete(S.route.name);
+  saveRoutes(loadRoutes().filter(r => r.name !== S.route.name)); fillRouteSelect(''); selectRoute('');
+};
+
+// ---------- Position on route ----------
+function routePos() { if (!S.route) return null; const x = routeIndex(), r = S.route;
+  return { lat: interp(r.lat, x), lon: interp(r.lon, x), alt: interp(r.alt, x) }; }
+const routeDist = () => S.loop ? S.dist % S.route.len : S.dist;
+function routeIndex() { const r = S.route; return Math.min(r.lat.length - 1, Math.max(0, routeDist() / r.step)); }
+const interp = (arr, x) => { const i = Math.floor(x), t = x - i; return i + 1 < arr.length ? arr[i] + (arr[i + 1] - arr[i]) * t : arr[arr.length - 1]; };
+function updateRouteGrade() {
+  if (!S.route) return;
+  const lap = Math.floor(S.dist / S.route.len) + 1;
+  if (S.loop && lap !== S.lap) { if (S.lap) { log(`Kierros ${lap} alkaa`); setStatus(`Kierros ${lap}`); } S.lap = lap; }
+  const done = !S.loop && S.dist >= S.route.len;
+  const g = done ? 0 : Math.round(interp(S.route.grade, routeIndex()) * 10) / 10;
+  if (g !== S.grade) { S.grade = g; S.gradeChangedAt = performance.now(); }
+  if (done && !S.routeDone) { S.routeDone = true; setStatus('Reitti ajettu! 🎉'); }
+  if (!done) S.routeDone = false;
+  checkPhotos();
+}
+
+// ---------- Drawing ----------
+let mapCache = null, lastDraw = 0;
+function setupCanvas(cv) {
+  const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); mapCache = null; }
+  const ctx = cv.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); return { ctx, w, h };
+}
+function drawRoute() {
+  if (!S.route) return;
+  const now = performance.now(); if (now - lastDraw < 450) return; lastDraw = now;
+  const r = S.route, n = r.lat.length, x = routeIndex(), k = Math.floor(x);
+  const css = getComputedStyle(document.documentElement);
+  const C = { line: '#3a3e45', acc: css.getPropertyValue('--acc').trim(), dim: css.getPropertyValue('--dim').trim(), fg: css.getPropertyValue('--fg').trim() };
+
+  // Map
+  { const { ctx, w, h } = setupCanvas($('cvMap'));
+    if (!mapCache) {
+      let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9; const cl = Math.cos(r.lat[0] * Math.PI / 180);
+      for (let i = 0; i < n; i++) { const X = r.lon[i] * cl, Y = r.lat[i]; minX = Math.min(minX, X); maxX = Math.max(maxX, X); minY = Math.min(minY, Y); maxY = Math.max(maxY, Y); }
+      const pad = 14, sc = Math.min((w - 2 * pad) / (maxX - minX || 1), (h - 2 * pad) / (maxY - minY || 1));
+      const ox = (w - (maxX - minX) * sc) / 2, oy = (h - (maxY - minY) * sc) / 2;
+      mapCache = i => [ox + (r.lon[i] * cl - minX) * sc, h - oy - (r.lat[i] - minY) * sc];
+    }
+    let P_ = mapCache;
+    if (S.mapZoom) {                      // ~1 km across the shorter side, centred on the rider
+      const t0 = x - k, lat0 = r.lat[k] + ((r.lat[Math.min(n - 1, k + 1)] - r.lat[k]) * t0), lon0 = r.lon[k] + ((r.lon[Math.min(n - 1, k + 1)] - r.lon[k]) * t0);
+      const cl = Math.cos(lat0 * Math.PI / 180), sc = Math.min(w, h) / 1000;
+      P_ = i => [w / 2 + (r.lon[i] - lon0) * cl * 111320 * sc, h / 2 - (r.lat[i] - lat0) * 110540 * sc];
+    }
+    ctx.clearRect(0, 0, w, h); ctx.lineWidth = S.mapZoom ? 4 : 2.5; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    const stride = S.mapZoom ? 1 : 2;
+    const stroke = (a, b, col) => { ctx.beginPath(); for (let i = a; i <= b; i += stride) { const [X, Y] = P_(i); i === a ? ctx.moveTo(X, Y) : ctx.lineTo(X, Y); } ctx.strokeStyle = col; ctx.stroke(); };
+    if (S.mapZoom) {                      // route coloured by grade, ridden part on top
+      const a0 = Math.max(0, k - 150), b0 = Math.min(n - 1, k + 150);
+      for (let i = a0; i < b0; i++) { const [X1, Y1] = P_(i), [X2, Y2] = P_(i + 1);
+        ctx.beginPath(); ctx.moveTo(X1, Y1); ctx.lineTo(X2, Y2); ctx.strokeStyle = i < k ? '#55595f' : gradeColor(r.grade[i]); ctx.stroke(); }
+    } else { stroke(0, n - 1, C.line); if (k > 0) stroke(0, k, C.acc); }
+    ctx.fillStyle = C.dim; ctx.font = '10px -apple-system, sans-serif';
+    ctx.fillText(S.mapZoom ? '1 km · napauta: koko reitti' : 'napauta: zoomaa', 8, h - 7);
+    for (const p of S.photos) {                 // photo spots
+      const [px, py] = P_(Math.min(n - 1, Math.round(p.d / r.step)));
+      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(px, py, S.mapZoom ? 5 : 3.5, 0, 7); ctx.fill();
+      ctx.strokeStyle = '#111'; ctx.lineWidth = 1.5; ctx.stroke();
+    }
+    const [sx, sy] = P_(0); ctx.fillStyle = C.dim; ctx.beginPath(); ctx.arc(sx, sy, 3, 0, 7); ctx.fill();
+    const pa = P_(k), pb = P_(Math.min(n - 1, k + 1)), t = x - k;
+    ctx.fillStyle = C.fg; ctx.beginPath(); ctx.arc(pa[0] + (pb[0] - pa[0]) * t, pa[1] + (pb[1] - pa[1]) * t, 6, 0, 7); ctx.fill();
+    ctx.strokeStyle = C.acc; ctx.lineWidth = 2; ctx.stroke();
+  }
+  // Elevation profile
+  { const { ctx, w, h } = setupCanvas($('cvProfile'));
+    let lo = Math.min(...r.alt), hi = Math.max(...r.alt); if (hi - lo < 20) { const m = (hi + lo) / 2; lo = m - 10; hi = m + 10; }
+    const L = 36, R = 10, T = 12, B = 20, X = i => L + i / (n - 1) * (w - L - R), Y = a => T + (hi - a) / (hi - lo) * (h - T - B);
+    ctx.clearRect(0, 0, w, h);
+    const area = (a, b, col) => { ctx.beginPath(); ctx.moveTo(X(a), h - B); for (let i = a; i <= b; i += 2) ctx.lineTo(X(i), Y(r.alt[i])); ctx.lineTo(X(b), Y(r.alt[b])); ctx.lineTo(X(b), h - B); ctx.closePath(); ctx.fillStyle = col; ctx.fill(); };
+    area(0, n - 1, '#2a2d32'); if (k > 0) area(0, k, C.acc + '66');
+    ctx.fillStyle = C.dim; ctx.font = '11px -apple-system, sans-serif';
+    ctx.fillText(Math.round(hi) + ' m', 2, T + 4); ctx.fillText(Math.round(lo) + ' m', 2, h - B);
+    ctx.fillText('0', L, h - 5); const tl = (r.len / 1000).toFixed(1) + ' km'; ctx.fillText(tl, w - R - ctx.measureText(tl).width, h - 5);
+    ctx.fillStyle = '#fff';
+    for (const p of S.photos) { const px = X(Math.min(n - 1, p.d / r.step)); ctx.fillRect(px - 1, h - B - 6, 2, 6); }
+    const ax = X(x), ay = Y(interp(r.alt, x));
+    ctx.strokeStyle = C.acc; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(ax, T); ctx.lineTo(ax, h - B); ctx.stroke();
+    ctx.fillStyle = C.fg; ctx.beginPath(); ctx.arc(ax, ay, 6, 0, 7); ctx.fill(); ctx.strokeStyle = C.acc; ctx.lineWidth = 2; ctx.stroke();
+    const lbl = `${S.loop && S.lap > 1 ? 'kierros ' + S.lap + ' · ' : ''}${(routeDist() / 1000).toFixed(2)} km · ${interp(r.alt, x).toFixed(0)} m · ${S.grade.toFixed(1)} %`;
+    ctx.fillStyle = C.fg; ctx.fillText(lbl, Math.min(Math.max(L, ax - ctx.measureText(lbl).width / 2), w - R - ctx.measureText(lbl).width), T + 4);
+  }
+}
+window.addEventListener('resize', () => { mapCache = null; lastDraw = 0; });
+if (window.ResizeObserver) { const ro = new ResizeObserver(() => { mapCache = null; lastDraw = 0; drawRoute(); drawZoom(); });
+  for (const id of ['cvMap', 'cvProfile', 'cvZoom']) ro.observe($(id)); }
+fillRouteSelect('');
+$('btnDelRoute').disabled = true;
+
+// ================= FIT export (activity file for Strava) =================
+const FIT_EPOCH = 631065600; // 1989-12-31T00:00:00Z in Unix seconds
+const CRC_T = [0x0000,0xCC01,0xD801,0x1400,0xF001,0x3C00,0x2800,0xE401,0xA001,0x6C00,0x7800,0xB401,0x5000,0x9C01,0x8801,0x4400];
+function fitCrc(bytes, crc = 0) {
+  for (const b of bytes) {
+    let t = CRC_T[crc & 0xF]; crc = (crc >> 4) & 0x0FFF; crc = crc ^ t ^ CRC_T[b & 0xF];
+    t = CRC_T[crc & 0xF]; crc = (crc >> 4) & 0x0FFF; crc = crc ^ t ^ CRC_T[(b >> 4) & 0xF];
+  }
+  return crc;
+}
+// base types: [code, size, invalid]
+const FT = { enum: [0x00, 1, 0xFF], u8: [0x02, 1, 0xFF], u16: [0x84, 2, 0xFFFF], s32: [0x85, 4, 0x7FFFFFFF], u32: [0x86, 4, 0xFFFFFFFF], u32z: [0x8C, 4, 0] };
+function fitWriter() {
+  const out = []; let local = 0; const defs = {};
+  const push = (type, v) => {
+    const [code, size, inv] = FT[type];
+    if (v === undefined || v === null || Number.isNaN(v)) v = inv;
+    v = Math.round(v);
+    const b = new DataView(new ArrayBuffer(size));
+    if (size === 1) b.setUint8(0, v); else if (size === 2) b.setUint16(0, v, true);
+    else if (code === 0x85) b.setInt32(0, v, true); else b.setUint32(0, v >>> 0, true);
+    out.push(...new Uint8Array(b.buffer));
+  };
+  return {
+    msg(gnum, fields, values) {         // fields: [[num, type, key], ...]
+      const sig = gnum + ':' + fields.map(f => f[0]).join(',');
+      if (!(sig in defs)) {
+        const l = defs[sig] = local++ % 16;
+        out.push(0x40 | l, 0, 0, gnum & 0xFF, gnum >> 8, fields.length);
+        for (const [num, type] of fields) out.push(num, FT[type][1], FT[type][0]);
+      }
+      out.push(defs[sig]);
+      for (const [, type, key] of fields) push(type, values[key]);
+    },
+    bytes() {
+      const data = Uint8Array.from(out), hdr = new Uint8Array(14), dv = new DataView(hdr.buffer);
+      hdr[0] = 14; hdr[1] = 0x20; dv.setUint16(2, 2132, true); dv.setUint32(4, data.length, true);
+      hdr.set([46, 70, 73, 84], 8); dv.setUint16(12, fitCrc(hdr.subarray(0, 12)), true);
+      const crc = fitCrc(data, fitCrc(hdr));
+      const file = new Uint8Array(14 + data.length + 2); file.set(hdr); file.set(data, 14);
+      file[file.length - 2] = crc & 0xFF; file[file.length - 1] = crc >> 8;
+      return file;
+    },
+  };
+}
+function buildFit(samples) {
+  const ts = s => Math.floor(Date.parse(s.t) / 1000) - FIT_EPOCH;
+  const f = fitWriter(), t0 = ts(samples[0]), t1 = ts(samples[samples.length - 1]);
+  const semi = deg => deg * 2147483648 / 180;
+  const num = v => (v === '' || v === undefined || v === null) ? undefined : +v;
+  f.msg(0, [[0,'enum','type'],[1,'u16','man'],[2,'u16','prod'],[3,'u32z','sn'],[4,'u32','tc']],
+    { type: 4, man: 255, prod: 1, sn: 12345, tc: t0 });
+  f.msg(21, [[253,'u32','ts'],[0,'enum','ev'],[1,'enum','et']], { ts: t0, ev: 0, et: 0 });
+  const RF = [[253,'u32','ts'],[0,'s32','lat'],[1,'s32','lon'],[2,'u16','alt'],[5,'u32','d'],[6,'u16','v'],[7,'u16','p'],[4,'u8','c'],[3,'u8','hr']];
+  let pSum = 0, pMax = 0, cSum = 0, cN = 0, hSum = 0, hN = 0, hMax = 0, asc = 0, prevAlt = null, prevTs = null;
+  for (const s of samples) {
+    const t = ts(s); if (prevTs !== null && t <= prevTs) continue; prevTs = t;
+    const hr = num(s.hr), c = num(s.c), p = num(s.p), alt = num(s.alt);
+    f.msg(20, RF, { ts: t, lat: s.lat !== undefined && s.lat !== '' ? semi(+s.lat) : undefined, lon: s.lon !== undefined && s.lon !== '' ? semi(+s.lon) : undefined,
+      alt: alt !== undefined ? (alt + 500) * 5 : undefined, d: num(s.d) * 100, v: num(s.v) / 3.6 * 1000, p, c, hr });
+    pSum += p || 0; pMax = Math.max(pMax, p || 0);
+    if (c > 0) { cSum += c; cN++; }
+    if (hr) { hSum += hr; hN++; hMax = Math.max(hMax, hr); }
+    if (alt !== undefined) { if (prevAlt !== null && alt > prevAlt) asc += alt - prevAlt; prevAlt = alt; }
+  }
+  const n = samples.length, last = samples[n - 1];
+  const sum = { ts: t1, st: t0, el: (t1 - t0 + 1) * 1000, tm: n * 1000, d: num(last.d) * 100,
+    ap: pSum / n, mp: pMax, ah: hN ? hSum / hN : undefined, mh: hN ? hMax : undefined, ac: cN ? cSum / cN : undefined,
+    asc: prevAlt !== null ? asc : undefined, sport: 2, sub: 58 };
+  f.msg(21, [[253,'u32','ts'],[0,'enum','ev'],[1,'enum','et']], { ts: t1, ev: 0, et: 4 });
+  f.msg(19, [[253,'u32','ts'],[2,'u32','st'],[7,'u32','el'],[8,'u32','tm'],[9,'u32','d'],[0,'enum','ev'],[1,'enum','et'],
+    [19,'u16','ap'],[20,'u16','mp'],[15,'u8','ah'],[16,'u8','mh'],[17,'u8','ac'],[21,'u16','asc'],[25,'enum','sport'],[39,'enum','sub']],
+    { ...sum, ev: 9, et: 1 });
+  f.msg(18, [[253,'u32','ts'],[2,'u32','st'],[7,'u32','el'],[8,'u32','tm'],[9,'u32','d'],[0,'enum','ev'],[1,'enum','et'],
+    [5,'enum','sport'],[6,'enum','sub'],[20,'u16','ap'],[21,'u16','mp'],[16,'u8','ah'],[17,'u8','mh'],[18,'u8','ac'],[22,'u16','asc'],
+    [25,'u16','fl'],[26,'u16','nl']], { ...sum, ev: 8, et: 1, fl: 0, nl: 1 });
+  const tz = -new Date().getTimezoneOffset() * 60;
+  f.msg(34, [[253,'u32','ts'],[0,'u32','tm'],[1,'u16','ns'],[2,'enum','type'],[3,'enum','ev'],[4,'enum','et'],[5,'u32','lts']],
+    { ts: t1, tm: n * 1000, ns: 1, type: 0, ev: 26, et: 1, lts: t1 + tz });
+  return f.bytes();
+}
+
+// ================= Zwift Click (experimental) =================
+// Protocol per reverse-engineering by ajchellew/zwiftplay and jat255/zwift_click_handling (unencrypted mode).
+const ZW_SVC = '00000001-19ca-4651-86e5-fa29dcdd09d1';
+const ZW_ASYNC = '00000002-19ca-4651-86e5-fa29dcdd09d1', ZW_RX = '00000003-19ca-4651-86e5-fa29dcdd09d1',
+      ZW_TX = '00000004-19ca-4651-86e5-fa29dcdd09d1', ZW_6 = '00000006-19ca-4651-86e5-fa29dcdd09d1';
+const ZW_5 = '00000005-19ca-4651-86e5-fa29dcdd09d1';
+const ZW_FC82 = '0000fc82-0000-1000-8000-00805f9b34fb';
+const RIDE_ON = [0x52, 0x69, 0x64, 0x65, 0x4f, 0x6e];
+// Bluefy rejects some requestDevice options instantly, so try several ways.
+// A quick rejection (< 700 ms, no chooser shown) moves straight on to the next way;
+// a cancelled chooser stops, and the next tap starts from the next way.
+const CLICK_WAYS = [
+  ['palvelu', { filters: [{ services: [ZW_SVC] }] }],
+  ['nimi', { filters: [{ namePrefix: 'Zwift' }] }],
+  ['kaikki', { acceptAllDevices: true }],
+  ['nimi+palvelu', { filters: [{ namePrefix: 'Zwift' }], optionalServices: [ZW_SVC] }],
+  ['kaikki+palvelu', { acceptAllDevices: true, optionalServices: [ZW_SVC] }],
+];
+let clickWay = 0;
+try { clickWay = +(localStorage.getItem('polku_clickway') || 0) % CLICK_WAYS.length; } catch {}
+async function pickClick() {
+  for (let n = 0; n < CLICK_WAYS.length; n++) {
+    const i = (clickWay + n) % CLICK_WAYS.length, [label, opts] = CLICK_WAYS[i];
+    step = 'Click-valinta: ' + label;
+    const t0 = performance.now();
+    try {
+      const dev = await navigator.bluetooth.requestDevice(opts);
+      clickWay = i; try { localStorage.setItem('polku_clickway', String(i)); } catch {}
+      log(`Click löytyi tavalla "${label}": ${dev.name || '?'}`);
+      return dev;
+    } catch (e) {
+      const ms = Math.round(performance.now() - t0);
+      log(`Tapa "${label}": ${errText(e)} (${ms} ms, ${typeof e})`);
+      if (ms > 700) { clickWay = (i + 1) % CLICK_WAYS.length; throw e; }   // chooser was shown and closed
+    }
+  }
+  throw new Error('mikään tapa ei avannut laitevalintaa');
+}
+let clickUpAt = { plus: -1e9, minus: -1e9 };
+let click = null, clickState = { plus: false, minus: false }, clickRawLeft = 40;
+// Bluefy's DataView may lack byteOffset/byteLength, so read byte by byte.
+function bytesOf(dv) {
+  if (dv instanceof Uint8Array) return dv;
+  let n = dv.byteLength;
+  if (n === undefined && dv.buffer) n = dv.buffer.byteLength - (dv.byteOffset || 0);
+  const out = new Uint8Array(n || 0);
+  for (let i = 0; i < out.length; i++) out[i] = dv.getUint8(i);
+  return out;
+}
+const hex = dv => [...bytesOf(dv)].map(b => b.toString(16).padStart(2, '0')).join(' ') || '(tyhjä)';
+const shortId = u => u.length > 8 ? u.slice(4, 8) : u;
+
+function pbDecode(bytes) {                 // minimal protobuf: varint fields only
+  const out = {}; let i = 0;
+  const varint = () => { let v = 0, s = 0, b; do { b = bytes[i++]; v += (b & 0x7f) * 2 ** s; s += 7; } while (b & 0x80 && i < bytes.length); return v; };
+  while (i < bytes.length) {
+    const key = varint(), f = Math.floor(key / 8), w = key & 7;
+    if (w === 0) out[f] = varint();
+    else if (w === 2) { const len = varint(); i += len; }
+    else if (w === 5) i += 4; else if (w === 1) i += 8; else break;
+  }
+  return out;
+}
+function onClickData(name, dv) {
+  const b = bytesOf(dv);
+  const type = b[0];
+  if (type === 0x37) {                         // Click button status: field 1 = plus, field 2 = minus, 0 = pressed
+    const m = pbDecode(b.subarray(1));
+    const plus = m[1] === undefined ? clickState.plus : m[1] === 0;
+    const minus = m[2] === undefined ? clickState.minus : m[2] === 0;
+    // Debounce: a press counts only if that button has been up for at least 80 ms
+    const now = performance.now();
+    if (!plus && clickState.plus) clickUpAt.plus = now;
+    if (!minus && clickState.minus) clickUpAt.minus = now;
+    if (plus && !clickState.plus && now - clickUpAt.plus >= 80) shift(+1);
+    if (minus && !clickState.minus && now - clickUpAt.minus >= 80) shift(-1);
+    clickState = { plus, minus };
+    log(`Click ${name}: ${hex(dv)} → plus=${plus ? 'alas' : 'ylös'} minus=${minus ? 'alas' : 'ylös'}`);
+    return;
+  }
+  if (type === 0x19) { const m = pbDecode(b.subarray(1)); log(`Click akku: ${m[2] ?? '?'} %`); return; }
+  if (clickRawLeft-- > 0) log(`Click ${name}: ${hex(dv)}`);
+}
+async function connectClick() {
+  if (!navigator.bluetooth) return;
+  try {
+    if (!click) {
+      click = await pickClick();
+      click.addEventListener('gattserverdisconnected', () => { $('dotClick').classList.remove('ok'); log('Click irti'); });
+    }
+    step = 'Click-yhteys';
+    const server = await click.gatt.connect();
+    log('Click yhdistetty: ' + (click.name || '?'));
+    step = 'Click-palvelut';
+    let svcs = [];
+    try { svcs = await server.getPrimaryServices(); } catch (e) { log('Palvelulista: ' + errText(e)); }
+    for (const s of svcs) {
+      let chars = [];
+      try { chars = await s.getCharacteristics(); } catch {}
+      log(`Palvelu ${s.uuid}: ` + chars.map(c => shortId(c.uuid) + '[' + ['read','write','writeWithoutResponse','notify','indicate'].filter(p => c.properties[p]).join(',') + ']').join(' '));
+    }
+    const svc = svcs.find(s => s.uuid.toLowerCase() === ZW_SVC) || await server.getPrimaryService(ZW_SVC);
+    for (const [id, name] of [[ZW_ASYNC, 'async'], [ZW_TX, 'syncTX'], [ZW_5, 'ch5'], [ZW_6, 'ch6']]) {
+      try {
+        const ch = await svc.getCharacteristic(id);
+        ch.addEventListener('characteristicvaluechanged', e => onClickData(name, e.target.value));
+        await ch.startNotifications();
+      } catch (e) { log(`Click ${name}: ${errText(e)}`); }
+    }
+    try {
+      const bat = await (await server.getPrimaryService(0x180F)).getCharacteristic(0x2A19);
+      log('Click akku: ' + (await bat.readValue()).getUint8(0) + ' %');
+    } catch {}
+    step = 'RideOn';
+    const rx = await svc.getCharacteristic(ZW_RX);
+    const buf = new Uint8Array(RIDE_ON);
+    // 0003 accepts write-without-response only
+    if (rx.writeValueWithoutResponse) await rx.writeValueWithoutResponse(buf);
+    else await rx.writeValue(buf);
+    log('RideOn lähetetty – paina Clickin + ja − nappeja');
+    $('dotClick').classList.add('ok');
+  } catch (e) { log(`Click-virhe (${step}): ${errText(e)}`); setStatus('Click: ' + errText(e)); }
+}
+$('btnClick').onclick = connectClick;
+
+// ---------- Grade colours (Zwift Climb Portal: ≤1 blue, 1–4 yellow, 4–8 orange, >8 red) ----------
+function gradeColor(g) {
+  if (g <= 1) return '#5aa9ff';
+  if (g <= 4) return '#f2c94c';
+  if (g <= 8) return '#f2994a';
+  return '#eb5757';
+}
+// ---------- 200 m zoomed profile: 50 m behind, 150 m ahead ----------
+const ZOOM_BACK = 50, ZOOM_AHEAD = 150, ZOOM_SPAN_M = 20; // fixed 12 m vertical span keeps slopes comparable
+function zoomAt(dRel) {                       // altitude and grade at dRel metres from the rider
+  if (S.route) {
+    const r = S.route, len = r.len;
+    let d = (S.loop ? S.dist % len : S.dist) + dRel;
+    if (S.loop) d = ((d % len) + len) % len; else d = Math.max(0, Math.min(len, d));
+    const x = Math.min(r.lat.length - 1, d / r.step);
+    return { alt: interp(r.alt, x), g: interp(r.grade, x) };
+  }
+  return { alt: dRel * S.grade / 100, g: S.grade };
+}
+function drawZoom() {
+  const cv = $('cvZoom'); if (!cv || !cv.clientWidth) return;
+  const { ctx, w, h } = setupCanvas(cv);
+  ctx.clearRect(0, 0, w, h);
+  const STEP = 4, pts = [];
+  for (let d = -ZOOM_BACK; d <= ZOOM_AHEAD; d += STEP) pts.push({ d, ...zoomAt(d) });
+  let lo = Math.min(...pts.map(p => p.alt)), hi = Math.max(...pts.map(p => p.alt));
+  const span = Math.max(ZOOM_SPAN_M, hi - lo), mid = (hi + lo) / 2;
+  lo = mid - span / 2; hi = mid + span / 2;
+  const X = d => (d + ZOOM_BACK) / (ZOOM_BACK + ZOOM_AHEAD) * w, Y = a => 4 + (hi - a) / (hi - lo) * (h - 8);
+  for (let i = 0; i < pts.length - 1; i++) {        // filled slices, coloured by grade
+    const a = pts[i], b = pts[i + 1];
+    ctx.beginPath(); ctx.moveTo(X(a.d), h); ctx.lineTo(X(a.d), Y(a.alt)); ctx.lineTo(X(b.d) + 0.7, Y(b.alt)); ctx.lineTo(X(b.d) + 0.7, h); ctx.closePath();
+    ctx.fillStyle = gradeColor((a.g + b.g) / 2) + (a.d < 0 ? '55' : 'aa'); ctx.fill();
+  }
+  ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(X(p.d), Y(p.alt)) : ctx.moveTo(X(p.d), Y(p.alt)));
+  ctx.strokeStyle = '#e8e6e1'; ctx.lineWidth = 1.5; ctx.stroke();
+  const here = zoomAt(0);
+  ctx.fillStyle = '#e8e6e1'; ctx.beginPath(); ctx.arc(X(0), Y(here.alt), 5, 0, 7); ctx.fill();
+  ctx.strokeStyle = gradeColor(S.grade); ctx.lineWidth = 2; ctx.stroke();
+  ctx.fillStyle = '#8a8d93'; ctx.font = '10px -apple-system, sans-serif'; ctx.fillText('200 m', w - 34, 11);
+}
+
+try { const k = +localStorage.getItem('polku_k'); if (k >= 0.8 && k <= 2.5) S.k = k; } catch {}
+// ================= Route photos (route packs, IndexedDB) =================
+// A route pack is JSON: {format:"raakki-reitti", version:1, route:{…as buildRoute…},
+//   photos:[{d: metres from start, caption, date, src: "data:image/jpeg;base64,…"}]}
+// Routes stay in localStorage; photos (megabytes) go to IndexedDB, one record per route.
+function photoDb() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open('raakki_photos', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('routes', { keyPath: 'id' });
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+}
+async function photoTx(mode, fn) {
+  const db = await photoDb();
+  return new Promise((res, rej) => {
+    const tx = db.transaction('routes', mode), st = tx.objectStore('routes'); let out;
+    const q = fn(st); if (q) q.onsuccess = () => { out = q.result; };
+    tx.oncomplete = () => res(out); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error);
+  });
+}
+const photosSave = (name, photos) => photoTx('readwrite', st => st.put({ id: name, photos }));
+const photosLoad = name => photoTx('readonly', st => st.get(name)).then(r => (r && r.photos) || []).catch(() => []);
+const photosDelete = name => photoTx('readwrite', st => st.delete(name)).catch(() => {});
+
+S.photos = []; let photoQueue = [], photoTimer = null, lastRd = null;
+async function loadRoutePhotos() {
+  const name = S.route && S.route.name;
+  S.photos = []; photoQueue = []; hidePhoto(); lastRd = null;
+  if (!name) return;
+  const ph = await photosLoad(name);
+  if (S.route && S.route.name === name) {
+    S.photos = ph.slice().sort((a, b) => a.d - b.d);
+    if (S.photos.length) log(`Reitillä ${S.photos.length} kuvaa`);
+    lastDraw = 0; drawRoute();
+  }
+}
+const PHOTO_LEAD = 25, PHOTO_SHOW_MS = 10000;   // pops up 25 m before the spot, stays 10 s
+function checkPhotos() {
+  if (!S.route || !S.photos.length) return;
+  const rd = routeDist();
+  if (lastRd !== null && rd !== lastRd) {
+    const crossed = p => { const t = p.d - PHOTO_LEAD; return rd >= lastRd ? (t > lastRd && t <= rd) : (t > lastRd || t <= rd); };
+    for (const p of S.photos) if (crossed(p)) photoQueue.push(p);
+    if (photoQueue.length && !photoTimer) nextPhoto();
+  }
+  lastRd = rd;
+}
+function nextPhoto() {
+  const p = photoQueue.shift();
+  if (!p) { hidePhoto(); return; }
+  $('photoImg').src = p.src; $('photoBg').src = p.src;
+  $('photoCap').textContent = [p.caption, p.date].filter(Boolean).join(' · ');
+  $('photoPop').classList.add('show');
+  clearTimeout(photoTimer); photoTimer = setTimeout(() => { photoTimer = null; nextPhoto(); }, photoQueue.length >= 2 ? 5000 : PHOTO_SHOW_MS);  // several at one spot → 5 s each
+}
+function hidePhoto() { clearTimeout(photoTimer); photoTimer = null; const el = $('photoPop'); if (el) el.classList.remove('show'); }
+$('photoPop').onclick = () => { photoQueue = []; hidePhoto(); };
+
+async function importPack(text, fileName) {
+  const pack = JSON.parse(text);
+  if (pack.format !== 'raakki-reitti' || !pack.route || !Array.isArray(pack.route.lat)) throw new Error('Tuntematon reittipaketti');
+  const name = (prompt('Reitin nimi', pack.route.name || fileName) || '').trim();
+  if (!name) return;
+  const route = { ...pack.route, name };
+  const photos = (pack.photos || []).filter(p => typeof p.src === 'string' && p.src.startsWith('data:image/') && isFinite(p.d))
+    .map(p => ({ d: +p.d, src: p.src, caption: String(p.caption || ''), date: String(p.date || '') }));
+  await photosSave(name, photos);
+  const list = loadRoutes().filter(r => r.name !== name); list.push(route);
+  if (!saveRoutes(list)) return;
+  fillRouteSelect(name); selectRoute(name);
+  log(`Reittipaketti "${name}": ${(route.len / 1000).toFixed(1)} km, ${photos.length} kuvaa`);
+}
+
+// ---------- Menu ----------
+const setMenu = open => { document.body.classList.toggle('menuOpen', open); };
+$('btnMenu').onclick = () => setMenu(true);
+$('btnMenuClose').onclick = () => setMenu(false);
+$('menuBack').onclick = () => setMenu(false);
+const logText = () => `RÄÄKKI ${VERSION} – loki ${new Date().toLocaleString()}\n` + LOG.join('\n') + '\n';
+$('btnLogCopy').onclick = async () => {
+  try { await navigator.clipboard.writeText(logText()); setStatus(`Loki kopioitu (${LOG.length} riviä)`); }
+  catch (e) { log('Kopiointi: ' + errText(e)); setStatus('Kopiointi ei onnistunut'); }
+};
+$('btnLogSave').onclick = () => shareFile(new File([logText()], 'raakki_loki_' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.txt', { type: 'text/plain' }));
+
+// ---------- Fullscreen (works only if the browser allows it) ----------
+{
+  const el = document.documentElement;
+  const req = el.requestFullscreen || el.webkitRequestFullscreen;
+  const exit = document.exitFullscreen || document.webkitExitFullscreen;
+  const isFull = () => document.fullscreenElement || document.webkitFullscreenElement;
+  if (!req) $('btnFull').style.display = 'none';
+  else $('btnFull').onclick = async () => {
+    try { if (isFull()) await exit.call(document); else await req.call(el); }
+    catch (e) { log('Koko ruutu: ' + errText(e)); setStatus('Selain ei salli koko ruudun tilaa'); }
+  };
+}
+render(); updateDots();
+setInterval(tick, DT * 1000);
+</script>
+</body>
+</html>
