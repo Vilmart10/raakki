@@ -49,6 +49,11 @@
   .menu h3 { font-size:12px; color:var(--dim); text-transform:uppercase; letter-spacing:.08em; margin:14px 0 4px; font-weight:500; }
   .menu pre { max-height:30vh; color:var(--dim); font-size:12px; }
   #cvMap { cursor:pointer; }
+  .ghostBadge { position:absolute; top:8px; right:12px; z-index:4; padding:4px 10px; border-radius:8px; font-weight:600; font-size:15px;
+    background:#0b2b33; color:#7fe3f2; border:1px solid #2bb3c9; }
+  .ghostBadge.ahead { background:#0f3320; color:#8ff0b5; border-color:#5cc28a; }
+  .ghostBadge.behind { background:#3a1414; color:#ffb3ae; border-color:#e0605a; }
+  body.tv .ghostBadge { font-size:22px; }
   .route { position:relative; }
   .photoPop { display:none; position:absolute; inset:0; z-index:5; background:#000; border-radius:14px; overflow:hidden; cursor:pointer; }
   .photoPop.show { display:block; animation:fadeIn .6s ease; }
@@ -88,6 +93,18 @@
   body.tv .shift { margin:6px 0 0; }
   body.tv .shift button { font-size:20px; padding:8px 0; }
   body.tv .route { margin-top:8px; }
+  button.run { font-weight:600; min-width:150px; }
+  button.run.rec { background:#c0392b; border-color:#e0605a; color:#fff; animation:pulse 2s infinite; }
+  button.run.paused { background:#7a5a12; border-color:var(--acc); color:#fff; }
+  @keyframes pulse { 50% { box-shadow:0 0 0 6px #e0605a33; } }
+  body.rec { box-shadow:inset 0 5px 0 #e0605a; }
+  body.paused { box-shadow:inset 0 5px 0 var(--acc); }
+  .unsaved { display:none; align-items:center; gap:12px; margin:2px 0 8px; padding:8px 12px; border-radius:10px;
+    background:#3a2c0c; border:1px solid var(--acc); color:var(--fg); font-size:15px; }
+  .unsaved.show { display:flex; }
+  .unsaved button { margin-left:auto; border-color:var(--acc); color:var(--acc); }
+  #vTime.hrs { font-size:.78em; }
+  body.tv #vTime.hrs { font-size:.7em; }
   details { color:var(--dim); font-size:12px; margin-bottom:8px; }
   pre { max-height:140px; overflow:auto; background:var(--panel); padding:8px; border-radius:8px; white-space:pre-wrap; }
   @media (max-width:700px){ .grid{grid-template-columns:repeat(2,1fr);} }
@@ -100,12 +117,14 @@
   <button id="btnHr"><span class="dot" id="dotHr"></span>Syke</button>
   <button id="btnClick"><span class="dot" id="dotClick"></span>Click</button>
   <button id="btnDemo">Demo</button>
-  <button id="btnRun">▶ Aloita</button>
+  <button id="btnRun" class="run">▶ Aloita</button>
+  <span id="status" style="color:var(--dim);font-size:13px"></span>
+  <span style="flex:1"></span>
+  <button id="btnMenu">☰ Valikko</button>
   <button id="btnFull" title="Koko ruutu">⛶</button>
   <button id="btnTv" title="TV-näkymä peilaukseen">📺 TV</button>
-  <button id="btnMenu">☰ Valikko</button>
-  <span id="status" style="color:var(--dim);font-size:13px"></span>
 </header>
+<div id="unsaved" class="unsaved"><span id="unsavedText"></span><button id="btnUnsavedSave">Tallenna…</button></div>
 
 <div class="grid">
   <div class="tile t-power big"><div class="k">Teho <span style="text-transform:none;letter-spacing:0">· tavoite <span id="vTarget">–</span> W</span></div><div class="v"><span id="vPower">–</span><span class="u">W</span></div></div>
@@ -122,21 +141,19 @@
 <div class="routebar">
   <label>Reitti <select id="selRoute"><option value="">Ei reittiä (käsisäätö)</option></select></label>
   <label><input type="checkbox" id="chkLoop"> Kierrä reittiä</label>
-  <button id="btnAddFit">Lisää reitti (FIT / paketti)</button>
+  <button id="btnAddFit">Lisää reitti (FIT / GPX / paketti)</button>
   <button id="btnDelRoute">Poista reitti</button>
   <input type="file" id="inFit" style="display:none">
   <span id="routeInfo"></span>
 </div>
 <div class="route" id="routePanel" style="display:none">
+  <div id="ghostBadge" class="ghostBadge" style="display:none"></div>
   <div id="photoPop" class="photoPop"><img id="photoBg" alt="" aria-hidden="true"><img id="photoImg" alt=""><div id="photoCap" class="photoCap"></div><button id="photoClose" class="photoClose" aria-label="Sulje">✕</button></div>
   <div class="cvWrap"><canvas id="cvMap"></canvas></div>
   <div class="cvWrap"><canvas id="cvProfile"></canvas></div>
 </div>
 
-<div class="shift">
-  <button id="btnDown">− Kevyempi</button>
-  <button id="btnUp">+ Raskaampi</button>
-</div>
+
 
 <div id="lightbox" class="lightbox"><img id="lbImg" alt=""><div id="lbCap" class="photoCap"></div></div>
 <div id="menuBack" class="menuBack"></div>
@@ -153,29 +170,46 @@
   </label>
   <label>Trainerin välitys <input type="number" id="inFront" value="34" min="20" max="60" style="width:60px"> / <input type="number" id="inCog" value="14" min="10" max="40" style="width:60px"></label>
   <label>Mäet <select id="selDiff"><option value="0.25">25 %</option><option value="0.5" selected>50 %</option><option value="0.75">75 %</option><option value="1">100 %</option></select></label>
-  <label>Pyörä <select id="selBike"><option value="road">Maantie (Endurace)</option><option value="gravel">Gravel (Grizl)</option></select></label>
-  <label>Ajaja <input type="number" id="inRider" value="86" min="40" max="160" step="0.1"> kg</label>
-  <span id="massInfo"></span>
 </div>
-<h3>Pyörän tiedot (valittu pyörä)</h3>
+<div class="settings"><span id="kInfo"></span><button id="btnKReset">Nollaa kalibrointi</button></div>
+<h3>Pyörä ja ajaja</h3>
 <div class="settings">
-  <label>Eturattaat <input id="inRings" style="width:80px" placeholder="50/34"></label>
-  <label>Pakka <input id="inCogs" style="width:260px" placeholder="11-12-13-…"></label>
-  <label>Paino <input type="number" id="inBikeKg" min="5" max="30" step="0.1" style="width:70px"> kg</label>
-  <label>Renkaan kehä <input type="number" id="inWheel" min="1.8" max="2.4" step="0.001" style="width:80px"> m</label>
-  <span id="gearInfo"></span>
+  <label>Pyörä <select id="selBike"></select></label>
+  <label>Ajajan paino <input type="number" id="inRider" value="86" min="30" max="160" step="0.1"> kg</label>
+  <button id="btnPasteWeight" title="Liitä paino leikepöydältä">Liitä paino</button>
+  <span id="riderInfo"></span>
+</div>
+<div class="settings" id="bikeInfo" style="font-size:13px"></div>
+<div class="settings">
   <label>Kaltevuus <button id="btnGradeDown" style="padding:6px 14px">−</button>
     <input type="range" id="inGrade" min="-8" max="15" step="0.5" value="0">
     <button id="btnGradeUp" style="padding:6px 14px">+</button></label>
 </div>
-<h3>Tallennus</h3>
+<h3>Haamuajaja</h3>
 <div class="settings">
-  <button id="btnFit" style="border-color:var(--acc);color:var(--acc)">Tallenna FIT (Strava)</button>
+  <label>Haamu <select id="selGhost"><option value="off">Ei haamua</option><option value="best">Paras kaikkien aikojen</option><option value="30d">Paras 30 päivää</option></select></label>
+  <label>Ajot <select id="selGhostSrc"><option value="raakki">Vain RÄÄKKI-ajot</option><option value="all">Kaikki, myös ulkoajot</option></select></label>
+  <span id="ghostInfo"></span>
+  <button id="btnHistExport">Varmuuskopioi historia</button>
+</div>
+<h3 id="saveSection">Tallennus</h3>
+<div class="settings">
+  <button id="btnStrava" style="border-color:#fc4c02;color:#fc4c02;font-weight:600">Lataa Stravaan</button>
+  <a id="stravaLink" target="_blank" rel="noopener" style="display:none;color:#fc4c02">Avaa Stravassa ↗</a>
+  <button id="btnFit" style="border-color:var(--acc);color:var(--acc)">Tallenna FIT-tiedosto</button>
   <button id="btnSave">Tallenna CSV</button>
   <button id="btnCopy">Kopioi CSV</button>
   <button id="btnClear">Tyhjennä</button>
 </div>
 
+<h3>Strava</h3>
+<div class="settings">
+  <span id="stravaState"></span>
+  <label>Client ID <input id="inStravaId" style="width:90px"></label>
+  <label>Secret <input id="inStravaSecret" type="password" style="width:160px" autocomplete="off"></label>
+  <button id="btnStravaLogin">Kirjaudu Stravaan</button>
+  <button id="btnStravaLogout">Kirjaudu ulos</button>
+</div>
 <h3>Loki</h3>
 <div class="settings">
   <button id="btnLogCopy">Kopioi loki</button>
@@ -194,30 +228,36 @@ const FTMS = 0x1826, IBD = 0x2AD2, CP = 0x2AD9, FM_STATUS = 0x2ADA, PWR_RANGE = 
 const HRS = 0x180D, HRM = 0x2A37;
 
 // ---------- Virtual gearing: the chosen bike's own drivetrain ----------
-let RATIOS = [2.4], WHEEL = 2.136;       // set by setBike()
+let RATIOS = [2.4], WHEEL = 2.105;       // set by setBike()
 const TRAINER_WHEEL = 2.105;             // what the trainer assumes for its own wheel speed
-// All chainring × cog ratios, sorted; ratios within 3 % of the previous one are dropped
-// (a 2× works like synchro shifting: one sequence of distinct gears).
-function buildRatios(rings, cogs) {
-  const all = [];
-  for (const r of rings) for (const c of cogs) all.push(r / c);
-  all.sort((a, b) => a - b);
-  return all.reduce((out, x) => {
-    if (!out.length || x / out[out.length - 1] > 1.03) out.push(+x.toFixed(3)); return out; }, []);
+// The bike's own gears as a rider would use them:
+// 1× = every cog; 2× = small ring on the big cogs, then the big ring without its two largest cogs (like Di2 synchro).
+let GEARS = [{ ring: 34, cog: 14, r: 34 / 14 }];
+function buildGears(rings, cogs) {
+  const cs = [...cogs].sort((a, b) => b - a), out = [];
+  if (rings.length === 1) { for (const c of cs) out.push({ ring: rings[0], cog: c, r: rings[0] / c }); return out; }
+  const big = Math.max(...rings), small = Math.min(...rings);
+  const bigCogs = cs.slice(2), bigMin = big / bigCogs[0];
+  for (const c of cs) if (small / c < bigMin * 0.97) out.push({ ring: small, cog: c, r: small / c });
+  for (const c of bigCogs) out.push({ ring: big, cog: c, r: big / c });
+  return out;
 }
 
 // ---------- Physics ----------
 // Rolling resistance and CdA fitted from Martti's own outdoor rides (Strava export, 2017–2026):
 // road = Canyon Endurace with power meter (3 000 windows), gravel = Canyon Grizl, power estimated from HR.
 // Values are "outdoor-equivalent": they include typical wind, road surface and drivetrain losses.
-const BIKE_DEFAULTS = {
-  road:   { label: 'Maantie (Endurace)', crr: 0.0060, cda: 0.38, rings: '50/34', cogs: '11-12-13-14-16-18-20-22-25-28-32', wheel: 2.136, kg: 7.4 },
-  gravel: { label: 'Gravel (Grizl)',     crr: 0.0105, cda: 0.40, rings: '40',    cogs: '10-11-13-15-17-19-21-24-28-32-38-44', wheel: 2.215, kg: 9.3 },
+// Fixed bikes (data from Martti, 2.12.2026). "kg" = ride weight incl. computer, radar, phone, full bottles.
+// crr/cda fitted from own outdoor rides; they already include these tyres at these pressures.
+const BIKES = {
+  road: { name: 'Canyon Endurace CF 9.0 Di2', short: 'Endurace', kg: 9.85, crr: 0.0060, cda: 0.38,
+          rings: [50, 34], cogs: [11, 12, 13, 14, 16, 18, 20, 22, 25, 28, 32],
+          tyres: 'Vittoria Rubino Pro 28C (etu) / Continental GP4000s II 25C (taka), 6,5 bar', wheel: 2.105 },
+  gravel: { name: 'Canyon Grizl CF SL 7 eTap', short: 'Grizl', kg: 12.75, crr: 0.0105, cda: 0.40,
+          rings: [40], cogs: [10, 11, 13, 15, 17, 19, 21, 24, 28, 32, 38, 44],
+          tyres: 'Specialized Pathfinder 42C, 2,8 bar', wheel: 2.215 },
 };
-const BIKES = JSON.parse(JSON.stringify(BIKE_DEFAULTS));
-try { const saved = JSON.parse(localStorage.getItem('polku_bikes') || '{}');
-  for (const k in saved) if (BIKES[k]) for (const f of ['rings', 'cogs', 'wheel', 'kg']) if (saved[k][f] !== undefined) BIKES[k][f] = saved[k][f]; } catch {}
-const nums = t => String(t).split(/[^0-9.]+/).map(Number).filter(x => x > 0);
+const CLOTHES_KG = 1.5;   // shoes, helmet, kit on top of the morning scale weight
 const P = { g:9.81, rho:1.2, cda:0.38, crr:0.006, eff:0.976 };
 
 // ---------- State ----------
@@ -382,6 +422,7 @@ function vsimParams() {
 function adaptK() {
   const now = performance.now();
   if (Math.abs(S.cad - S.cadEma) > 4) S.steadySince = now;          // cadence not steady
+  if (S.demo) return;                                                 // demo power does not come from the trainer
   if (S.mode !== 'vsim' || S.cadEma < 60 || S.power < 60 || Math.abs(S.grade) > 0.5) return;
   if (now - S.shiftedAt < 10000 || now - S.gradeChangedAt < 10000 || now - S.steadySince < 5000) return;
   const vReal = S.cadEma / 60 * realRatio() * TRAINER_WHEEL;
@@ -461,7 +502,8 @@ function tick() {
         p: Math.round(S.power), c: Math.round(S.cad), hr: S.hr ?? '', v: (S.speed * 3.6).toFixed(2),
         d: Math.round(S.dist), g: S.grade, tgt: S.target ?? '', k: S.k.toFixed(3),
         gT: vp ? vp.gradeT : '', cw: vp ? vp.cw : '',
-        lat: pos ? pos.lat.toFixed(6) : '', lon: pos ? pos.lon.toFixed(6) : '', alt: pos ? pos.alt.toFixed(1) : '', dm: S.dist.toFixed(1) });
+        lat: pos ? pos.lat.toFixed(6) : '', lon: pos ? pos.lon.toFixed(6) : '', alt: pos ? pos.alt.toFixed(1) : '', dm: S.dist.toFixed(1),
+        bike: S.bike, gearTxt: `${GEARS[S.gear].ring}x${GEARS[S.gear].cog}` });
       if (S.samples.length % 10 === 0) try { localStorage.setItem('polku_samples', JSON.stringify(S.samples)); } catch {}
     }
   }
@@ -480,12 +522,13 @@ function render() {
   $('vCad').textContent = Math.round(S.cad);
   $('vSpeed').textContent = (S.speed * 3.6).toFixed(1);
   $('vHr').textContent = S.hr ?? '–';
-  $('vGear').textContent = S.mode !== 'sim' ? S.gear + 1 : '–';
-  $('vRatio').textContent = S.mode !== 'sim' ? RATIOS[S.gear].toFixed(2) : '';
+  $('vGear').textContent = S.mode !== 'sim' ? `${GEARS[S.gear].ring}×${GEARS[S.gear].cog}` : '–';
+  $('vRatio').textContent = S.mode !== 'sim' ? `${S.gear + 1}/${GEARS.length}` : '';
   $('vTarget').textContent = S.target ?? '–';
-  $('vTime').textContent = fmtTime(S.elapsed);
+  $('vTime').textContent = fmtTime(S.elapsed); $('vTime').classList.toggle('hrs', S.elapsed >= 3600);
+  if (Math.floor(S.elapsed) % 5 === 0) updateRunUi();
   $('vDist').textContent = S.route ? (S.dist / 1000).toFixed(1) + '/' + (S.route.len / 1000).toFixed(0) : (S.dist / 1000).toFixed(2);
-  drawRoute();
+  drawRoute(); renderGhostBadge();
   $('vAvg').textContent = S.elapsed > 0 ? Math.round(S.energy / S.elapsed) : '–';
   $('vGrade').textContent = S.grade.toFixed(1);
   $('vGrade').parentElement.style.color = gradeColor(S.grade);
@@ -500,9 +543,18 @@ function updateDots() {
 $('btnTrainer').onclick = () => { keepAwake(); connectTrainer(); };
 $('btnHr').onclick = connectHr;
 $('btnDemo').onclick = () => { S.demo = !S.demo; updateDots(); setStatus(S.demo ? 'Demotila – ei traineria' : ''); };
-$('btnRun').onclick = () => { S.running = !S.running; $('btnRun').textContent = S.running ? '❚❚ Tauko' : '▶ Jatka'; keepAwake(); };
-$('btnUp').onclick = () => shift(+1);
-$('btnDown').onclick = () => shift(-1);
+$('btnRun').onclick = () => { S.running = !S.running; updateRunUi(); keepAwake(); };
+// Ride state is shown three ways: the run button, a coloured bar on top of the screen, and the unsaved-ride strip.
+function updateRunUi() {
+  const has = S.samples.length > 0, b = $('btnRun');
+  b.classList.toggle('rec', S.running); b.classList.toggle('paused', !S.running && has);
+  b.textContent = S.running ? '● Tallentaa – tauko' : has ? '❚❚ Tauko – jatka' : '▶ Aloita';
+  document.body.classList.toggle('rec', S.running); document.body.classList.toggle('paused', !S.running && has);
+  const unsaved = has && S.samples.length > (S.savedCount || 0);
+  $('unsaved').classList.toggle('show', unsaved && !S.running);
+  if (unsaved) $('unsavedText').textContent = `Tallentamaton ajo · ${(S.dist / 1000).toFixed(1).replace('.', ',')} km · ${fmtTime(S.elapsed)}`;
+}
+$('btnUnsavedSave').onclick = () => { setMenu(true); $('saveSection').scrollIntoView({ block: 'start' }); };
 $('selMode').onchange = e => { S.mode = e.target.value; S.lastSent = null; S.lastSim = null; pushTarget(true); render(); };
 $('selDiff').onchange = e => { S.diff = +e.target.value; pushTarget(true); };
 $('inFront').onchange = e => { S.front = +e.target.value || 34; pushTarget(true); };
@@ -511,33 +563,45 @@ function setBike(b, fromRoute) {
   if (!BIKES[b]) b = 'road';
   const prevRatio = RATIOS[S.gear] || realRatio();
   S.bike = b; const B = BIKES[b]; P.crr = B.crr; P.cda = B.cda; $('selBike').value = b;
-  RATIOS = buildRatios(nums(B.rings), nums(B.cogs)); if (!RATIOS.length) RATIOS = [2.4];
-  WHEEL = +B.wheel || 2.136;
-  // keep the gear closest to what was in use
+  GEARS = buildGears(B.rings, B.cogs); RATIOS = GEARS.map(g => g.r); WHEEL = B.wheel;
   S.gear = RATIOS.reduce((best, r, i) => Math.abs(r - prevRatio) < Math.abs(RATIOS[best] - prevRatio) ? i : best, 0);
-  S.mass = S.rider + (+B.kg || 9) + 2;              // rider + bike + clothes, bottles, shoes
-  $('inRings').value = B.rings; $('inCogs').value = B.cogs; $('inBikeKg').value = B.kg; $('inWheel').value = B.wheel;
-  $('massInfo').textContent = `kokonaismassa ${S.mass.toFixed(1)} kg`;
-  $('gearInfo').textContent = `${RATIOS.length} vaihdetta, ${RATIOS[0].toFixed(2)}–${RATIOS[RATIOS.length - 1].toFixed(2)}`;
+  updateMass();
+  $('bikeInfo').textContent = `${B.name} · ajopaino ${fmtKg(B.kg)} kg · ${B.rings.join('/')} × ${B.cogs[0]}–${B.cogs[B.cogs.length - 1]} (${GEARS.length} vaihdetta) · ${B.tyres}`;
   try { localStorage.setItem('polku_bike', b); } catch {}
-  if (S.route && !fromRoute) {                      // remember the choice for this route
+  if (S.route && !fromRoute) {
     const list = loadRoutes(), r = list.find(x => x.name === S.route.name);
     if (r) { r.bike = b; S.route.bike = b; saveRoutes(list); }
   }
   S.lastSim = null; pushTarget(true); render();
 }
 $('selBike').onchange = e => setBike(e.target.value);
-function saveBikeEdits() {
-  const B = BIKES[S.bike];
-  B.rings = $('inRings').value.trim() || B.rings; B.cogs = $('inCogs').value.trim() || B.cogs;
-  B.kg = +$('inBikeKg').value || B.kg; B.wheel = +$('inWheel').value || B.wheel;
-  const out = {}; for (const k in BIKES) out[k] = { rings: BIKES[k].rings, cogs: BIKES[k].cogs, wheel: BIKES[k].wheel, kg: BIKES[k].kg };
-  try { localStorage.setItem('polku_bikes', JSON.stringify(out)); } catch {}
-  setBike(S.bike, true);
+const fmtKg = x => x.toFixed(2).replace(/0$/, '').replace('.', ',');
+for (const [k, B] of Object.entries(BIKES)) { const o = document.createElement('option'); o.value = k; o.textContent = `${B.short} · ${fmtKg(B.kg)} kg`; $('selBike').appendChild(o); }
+function updateMass() {
+  S.mass = S.rider + BIKES[S.bike].kg + CLOTHES_KG;
+  $('riderInfo').textContent = `kokonaismassa ${S.mass.toFixed(1).replace('.', ',')} kg` + (S.riderDate ? ` · paino päivitetty ${S.riderDate}` : '');
 }
-for (const id of ['inRings', 'inCogs', 'inBikeKg', 'inWheel']) $(id).onchange = saveBikeEdits;
-$('inRider').onchange = e => { S.rider = +e.target.value || 86; try { localStorage.setItem('polku_rider', String(S.rider)); } catch {} setBike(S.bike, true); };
-try { const m = +localStorage.getItem('polku_rider'); if (m >= 40 && m <= 160) { S.rider = m; $('inRider').value = m; } } catch {}
+function setRider(kg, source) {
+  if (!(kg >= 30 && kg <= 160)) return false;
+  S.rider = Math.round(kg * 10) / 10; S.riderDate = new Date().toLocaleDateString('fi-FI');
+  $('inRider').value = S.rider;
+  try { localStorage.setItem('polku_rider', JSON.stringify({ kg: S.rider, date: S.riderDate })); } catch {}
+  updateMass(); S.lastSim = null; pushTarget(true);
+  if (source) log(`Ajajan paino ${S.rider} kg (${source})`);
+  return true;
+}
+$('inRider').onchange = e => setRider(+e.target.value, 'käsin');
+$('btnPasteWeight').onclick = async () => {
+  try { const t = await navigator.clipboard.readText(); const kg = parseFloat(t.replace(',', '.').match(/\d+([.,]\d+)?/)?.[0]);
+    if (!setRider(kg, 'leikepöytä')) setStatus('Leikepöydällä ei ollut painoa'); }
+  catch (e) { setStatus('Leikepöytää ei voitu lukea'); log('Liitä paino: ' + errText(e)); }
+};
+try { const v = JSON.parse(localStorage.getItem('polku_rider') || 'null');
+  if (v && typeof v === 'object') { S.rider = v.kg; S.riderDate = v.date; } else if (+v) S.rider = +v; $('inRider').value = S.rider; } catch {}
+{ // ?paino=86.4 in the address sets the rider weight (for a Shortcuts automation)
+  const q = new URLSearchParams(location.search), kg = parseFloat((q.get('paino') || '').replace(',', '.'));
+  if (kg) { setRider(kg, 'osoite'); q.delete('paino'); history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash); }
+}
 $('inGrade').oninput = e => { S.grade = +e.target.value; S.gradeChangedAt = performance.now(); render(); };
 $('inGrade').onchange = () => pushTarget(true);
 function setGrade(g) { S.gradeChangedAt = performance.now(); S.grade = Math.max(-8, Math.min(15, Math.round(g * 2) / 2)); $('inGrade').value = S.grade; render(); pushTarget(true); }
@@ -545,7 +609,7 @@ $('btnGradeDown').onclick = () => setGrade(S.grade - 0.5);
 $('btnGradeUp').onclick = () => setGrade(S.grade + 0.5);
 
 // ---------- Recording export ----------
-const COLS = ['t','el','mode','gear','p','c','hr','v','d','g','tgt','k','gT','cw','lat','lon','alt'];
+const COLS = ['t','el','mode','bike','gear','gearTxt','p','c','hr','v','d','dm','g','tgt','k','gT','cw','lat','lon','alt'];
 function csv() {
   return '# RÄÄKKI ' + VERSION + ', massa ' + S.mass.toFixed(1) + ' kg, pyörä ' + S.bike + ' ' + BIKES[S.bike].rings + ' / ' + BIKES[S.bike].cogs + ', trainer ' + S.front + '/' + S.cog + '\n' +
     COLS.join(',') + '\n' + S.samples.map(r => COLS.map(c => r[c]).join(',')).join('\n') + '\n';
@@ -560,11 +624,12 @@ async function shareFile(file) {
 }
 $('btnFit').onclick = async () => {
   if (S.samples.length < 10) { setStatus('Liian lyhyt ajo tallennettavaksi'); return; }
-  if (S.running) { S.running = false; $('btnRun').textContent = '▶ Jatka'; }
+  if (S.running) { S.running = false; updateRunUi(); }
   try {
     const bytes = buildFit(S.samples.map(s => ({ ...s, d: s.dm ?? s.d })));
     const name = 'Raakki_' + (S.route ? S.route.name.replace(/\W+/g, '_') + '_' : '') + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.fit';
-    if (await shareFile(new File([bytes], name, { type: 'application/octet-stream' }))) setStatus('FIT tallennettu: ' + name);
+    if (await shareFile(new File([bytes], name, { type: 'application/octet-stream' }))) {
+      setStatus('FIT tallennettu: ' + name); S.savedCount = S.samples.length; updateRunUi(); saveRideToHistory('fit'); }
   } catch (e) { log('FIT: ' + errText(e)); setStatus('FIT-tallennus epäonnistui'); }
 };
 $('btnSave').onclick = async () => {
@@ -584,7 +649,7 @@ $('btnCopy').onclick = async () => {
 $('btnClear').onclick = () => {
   if (!confirm('Tyhjennetäänkö tallennettu suoritus?')) return;
   S.samples = []; S.elapsed = 0; S.dist = 0; S.energy = 0; S.running = false;
-  $('btnRun').textContent = '▶ Aloita';
+  S.savedCount = 0; updateRunUi();
   try { localStorage.removeItem('polku_samples'); } catch {}
   render();
 };
@@ -594,7 +659,7 @@ try { const old = JSON.parse(localStorage.getItem('polku_samples') || '[]');
     S.samples = old; const l = old[old.length - 1];
     S.dist = +(l.dm ?? l.d) || 0; S.elapsed = +l.el || old.length;           // continue where the ride stopped
     S.energy = old.reduce((e, r) => e + (+r.p || 0), 0);
-    log(`Palautettiin ${old.length} riviä keskeytyneestä ajosta (${(S.dist / 1000).toFixed(2)} km)`); }
+    log(`Palautettiin ${old.length} riviä keskeytyneestä ajosta (${(S.dist / 1000).toFixed(2)} km)`); setTimeout(updateRunUi, 0); }
   else localStorage.removeItem('polku_samples'); } catch {}
 document.addEventListener('keydown', e => {
   // Arrow keys, +/- and PageUp/PageDown (Bluetooth page turners / remotes)
@@ -626,6 +691,18 @@ async function keepAwake() {
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && (S.running || S.connected)) keepAwake(); });
 
 // ================= Routes from FIT files =================
+// GPX (track points, or route points if there is no track). Elevation 0 if missing.
+function parseGpx(text) {
+  const doc = new DOMParser().parseFromString(text, 'application/xml');
+  if (doc.querySelector('parsererror')) throw new Error('GPX-tiedosto on viallinen');
+  let nodes = [...doc.getElementsByTagName('trkpt')];
+  if (!nodes.length) nodes = [...doc.getElementsByTagName('rtept')];
+  const pts = nodes.map(n => ({ lat: +n.getAttribute('lat'), lon: +n.getAttribute('lon'),
+    alt: +(n.getElementsByTagName('ele')[0]?.textContent ?? 0) })).filter(p => isFinite(p.lat) && isFinite(p.lon));
+  const nm = doc.querySelector('trk > name, rte > name, metadata > name');
+  if (pts.length && pts.every(p => !p.alt)) log('GPX: korkeustietoja ei ole – reitti on tasainen');
+  return { pts, name: nm ? nm.textContent.trim() : '' };
+}
 // Minimal FIT decoder: reads 'record' messages (global 20): lat/long, altitude, distance.
 function parseFit(buf) {
   const dv = new DataView(buf);
@@ -727,7 +804,7 @@ function selectRoute(name) {
   if (!S.route) { S.grade = +$('inGrade').value; }
   if (S.route && S.route.bike) setBike(S.route.bike, true);
   updateRouteGrade(); pushTarget(true); render();
-  loadRoutePhotos();
+  loadRoutePhotos(); pickGhost();
 }
 $('selRoute').onchange = e => selectRoute(e.target.value);
 $('cvMap').onclick = () => { S.mapZoom = !S.mapZoom; lastDraw = 0; drawRoute(); };
@@ -739,9 +816,12 @@ $('inFit').onchange = async e => {
   if (!file) return;
   try {
     const buf = await file.arrayBuffer();
-    if (new Uint8Array(buf)[0] === 0x7b) { await importPack(new TextDecoder().decode(buf), file.name.replace(/\.json$/i, '')); return; }
-    const pts = parseFit(buf);
-    let name = (prompt('Reitin nimi', file.name.replace(/\.fit$/i, '').replace(/_/g, ' ')) || '').trim();
+    const head = new TextDecoder().decode(buf.slice(0, 200)).replace(/^\uFEFF/, '').trimStart();
+    if (head[0] === '{') { await importPack(new TextDecoder().decode(buf), file.name.replace(/\.json$/i, '')); return; }
+    let pts, defName = file.name.replace(/\.(fit|gpx)$/i, '').replace(/_/g, ' ');
+    if (head[0] === '<') { const g = parseGpx(new TextDecoder().decode(buf)); pts = g.pts; if (g.name) defName = g.name; }
+    else pts = parseFit(buf);
+    let name = (prompt('Reitin nimi', defName) || '').trim();
     if (!name) return;
     const route = buildRoute(name, pts), list = loadRoutes().filter(r => r.name !== name);
     list.push(route);
@@ -820,6 +900,8 @@ function drawRoute() {
     }
     const [sx, sy] = P_(0); ctx.fillStyle = C.dim; ctx.beginPath(); ctx.arc(sx, sy, 3, 0, 7); ctx.fill();
     const pa = P_(k), pb = P_(Math.min(n - 1, k + 1)), t = x - k;
+    if (ghostActive()) { const gx = Math.min(n - 1, ghostDist(S.elapsed) / r.step), gk = Math.floor(gx), ga = P_(gk), gb = P_(Math.min(n - 1, gk + 1)), gt = gx - gk;
+      ctx.fillStyle = '#2bb3c9'; ctx.beginPath(); ctx.arc(ga[0] + (gb[0] - ga[0]) * gt, ga[1] + (gb[1] - ga[1]) * gt, 6, 0, 7); ctx.fill(); }
     ctx.fillStyle = C.fg; ctx.beginPath(); ctx.arc(pa[0] + (pb[0] - pa[0]) * t, pa[1] + (pb[1] - pa[1]) * t, 6, 0, 7); ctx.fill();
     ctx.strokeStyle = C.acc; ctx.lineWidth = 2; ctx.stroke();
   }
@@ -835,6 +917,8 @@ function drawRoute() {
     ctx.fillText('0', L, h - 5); const tl = (r.len / 1000).toFixed(1) + ' km'; ctx.fillText(tl, w - R - ctx.measureText(tl).width, h - 5);
     ctx.fillStyle = '#fff';
     for (const p of S.photos) { const px = X(Math.min(n - 1, p.d / r.step)); ctx.fillRect(px - 1, h - B - 6, 2, 6); }
+    if (ghostActive()) { const gx = Math.min(n - 1, ghostDist(S.elapsed) / r.step);
+      ctx.fillStyle = '#2bb3c9'; ctx.beginPath(); ctx.arc(X(gx), Y(interp(r.alt, gx)), 6, 0, 7); ctx.fill(); }
     const ax = X(x), ay = Y(interp(r.alt, x));
     ctx.strokeStyle = C.acc; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(ax, T); ctx.lineTo(ax, h - B); ctx.stroke();
     ctx.fillStyle = C.fg; ctx.beginPath(); ctx.arc(ax, ay, 6, 0, 7); ctx.fill(); ctx.strokeStyle = C.acc; ctx.lineWidth = 2; ctx.stroke();
@@ -862,8 +946,10 @@ function fitCrc(bytes, crc = 0) {
 const FT = { enum: [0x00, 1, 0xFF], u8: [0x02, 1, 0xFF], u16: [0x84, 2, 0xFFFF], s32: [0x85, 4, 0x7FFFFFFF], u32: [0x86, 4, 0xFFFFFFFF], u32z: [0x8C, 4, 0] };
 function fitWriter() {
   const out = []; let local = 0; const defs = {};
+  const ft = t => t.startsWith('str') ? [0x07, +t.slice(3), 0] : FT[t];   // 'str16' = 16-byte UTF-8 string
   const push = (type, v) => {
-    const [code, size, inv] = FT[type];
+    const [code, size, inv] = ft(type);
+    if (code === 0x07) { const b = new Uint8Array(size), e = new TextEncoder().encode(String(v || '')).slice(0, size - 1); b.set(e); out.push(...b); return; }
     if (v === undefined || v === null || Number.isNaN(v)) v = inv;
     v = Math.round(v);
     const b = new DataView(new ArrayBuffer(size));
@@ -877,7 +963,7 @@ function fitWriter() {
       if (!(sig in defs)) {
         const l = defs[sig] = local++ % 16;
         out.push(0x40 | l, 0, 0, gnum & 0xFF, gnum >> 8, fields.length);
-        for (const [num, type] of fields) out.push(num, FT[type][1], FT[type][0]);
+        for (const [num, type] of fields) out.push(num, ft(type)[1], ft(type)[0]);
       }
       out.push(defs[sig]);
       for (const [, type, key] of fields) push(type, values[key]);
@@ -898,8 +984,11 @@ function buildFit(samples) {
   const f = fitWriter(), t0 = ts(samples[0]), t1 = ts(samples[samples.length - 1]);
   const semi = deg => deg * 2147483648 / 180;
   const num = v => (v === '' || v === undefined || v === null) ? undefined : +v;
-  f.msg(0, [[0,'enum','type'],[1,'u16','man'],[2,'u16','prod'],[3,'u32z','sn'],[4,'u32','tc']],
-    { type: 4, man: 255, prod: 1, sn: 12345, tc: t0 });
+  f.msg(0, [[0,'enum','type'],[1,'u16','man'],[2,'u16','prod'],[3,'u32z','sn'],[4,'u32','tc'],[8,'str16','pn']],
+    { type: 4, man: 255, prod: 1, sn: 12345, tc: t0, pn: 'RÄÄKKI' });
+  // device_info for the creator (device_index 0): name + software version
+  f.msg(23, [[253,'u32','ts'],[0,'u8','di'],[2,'u16','man'],[4,'u16','prod'],[5,'u16','sw'],[27,'str16','pn']],
+    { ts: t0, di: 0, man: 255, prod: 1, sw: Math.round(parseFloat(VERSION.slice(1)) * 100), pn: 'RÄÄKKI' });
   f.msg(21, [[253,'u32','ts'],[0,'enum','ev'],[1,'enum','et']], { ts: t0, ev: 0, et: 0 });
   const RF = [[253,'u32','ts'],[0,'s32','lat'],[1,'s32','lon'],[2,'u16','alt'],[5,'u32','d'],[6,'u16','v'],[7,'u16','p'],[4,'u8','c'],[3,'u8','hr']];
   let pSum = 0, pMax = 0, cSum = 0, cN = 0, hSum = 0, hN = 0, hMax = 0, asc = 0, prevAlt = null, prevTs = null;
@@ -1104,8 +1193,9 @@ try { const k = +localStorage.getItem('polku_k'); if (k >= 0.8 && k <= 2.5) S.k 
 // Routes stay in localStorage; photos (megabytes) go to IndexedDB, one record per route.
 function photoDb() {
   return new Promise((res, rej) => {
-    const r = indexedDB.open('raakki_photos', 1);
-    r.onupgradeneeded = () => r.result.createObjectStore('routes', { keyPath: 'id' });
+    const r = indexedDB.open('raakki_photos', 2);
+    r.onupgradeneeded = () => { const db = r.result;                     // v1: route photos; v2: ride history, ghosts
+      for (const s of ['routes', 'rides', 'ghosts']) if (!db.objectStoreNames.contains(s)) db.createObjectStore(s, { keyPath: 'id' }); };
     r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
   });
 }
@@ -1169,6 +1259,8 @@ $('photoClose').onclick = e => { e.stopPropagation(); photoQueue = []; hidePhoto
 
 async function importPack(text, fileName) {
   const pack = JSON.parse(text);
+  if (pack.format === 'raakki-haamut') return importGhostPack(pack);
+  if (pack.format === 'raakki-historia') return importHistory(pack);
   if (pack.format !== 'raakki-reitti' || !pack.route || !Array.isArray(pack.route.lat)) throw new Error('Tuntematon reittipaketti');
   const name = (prompt('Reitin nimi', pack.route.name || fileName) || '').trim();
   if (!name) return;
@@ -1191,6 +1283,197 @@ function setTv(on) {
 }
 $('btnTv').onclick = () => setTv(!document.body.classList.contains('tv'));
 try { if (localStorage.getItem('polku_tv') === '1') setTv(true); } catch {}
+// ================= Ride history and ghost rider =================
+// History lives in this iPad's IndexedDB (store "rides"); outdoor ghosts imported from a ghost pack in "ghosts".
+// A ride's ghost track = moving time (s) at every 50 m of the route's first lap.
+const GHOST_STEP = 50;
+function dbStore(store, mode, fn) {
+  return photoDb().then(db => new Promise((res, rej) => {
+    const tx = db.transaction(store, mode), st = tx.objectStore(store); let out;
+    const q = fn(st); if (q) q.onsuccess = () => { out = q.result; };
+    tx.oncomplete = () => res(out); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error);
+  }));
+}
+const ridesAll = () => dbStore('rides', 'readonly', st => st.getAll()).catch(() => []);
+const ridePut = r => dbStore('rides', 'readwrite', st => st.put(r));
+const ghostsLoad = name => dbStore('ghosts', 'readonly', st => st.get(name)).then(r => (r && r.list) || []).catch(() => []);
+const ghostsSave = (name, list) => dbStore('ghosts', 'readwrite', st => st.put({ id: name, list }));
+
+// Build the 50 m time track from this ride's samples (first lap only)
+function rideTrack(samples, len) {
+  const t = [0]; let k = 1;
+  for (const s of samples) {
+    const d = +(s.dm ?? s.d), el = +s.el;
+    while (k * GHOST_STEP <= Math.min(d, len)) { t.push(el); k++; }
+  }
+  return t;
+}
+async function saveRideToHistory(via) {
+  if (!S.route || S.samples.length < 60) return;
+  const first = S.samples[0], last = S.samples[S.samples.length - 1];
+  const t = rideTrack(S.samples, S.route.len);
+  const rec = { id: first.t, route: S.route.name, date: first.t.slice(0, 10), source: 'raakki', via,
+    bike: S.bike, rider: S.rider, mass: S.mass, dist: +(last.dm ?? last.d), time: +last.el,
+    avgP: Math.round(S.samples.reduce((a, s) => a + (+s.p || 0), 0) / S.samples.length),
+    complete: t.length - 1 >= Math.floor(S.route.len / GHOST_STEP) * 0.98, t };
+  try { await ridePut(rec); log(`Ajo tallennettu historiaan (${rec.complete ? 'koko reitti' : 'osittainen'})`); pickGhost(); }
+  catch (e) { log('Historia: ' + errText(e)); }
+}
+
+// ---------- choosing the ghost ----------
+S.ghost = null;
+async function pickGhost() {
+  S.ghost = null; $('ghostInfo').textContent = '';
+  const mode = $('selGhost').value, src = $('selGhostSrc').value;
+  try { localStorage.setItem('polku_ghost', JSON.stringify({ mode, src })); } catch {}
+  if (!S.route || mode === 'off') { renderGhostBadge(); return; }
+  const n = Math.floor(S.route.len / GHOST_STEP) * 0.98;
+  let cands = (await ridesAll()).filter(r => r.route === S.route.name && r.complete);
+  if (src === 'all') cands = cands.concat((await ghostsLoad(S.route.name)).filter(g => g.t.length - 1 >= n));
+  if (mode === '30d') { const lim = Date.now() - 30 * 864e5; cands = cands.filter(r => Date.parse(r.date) >= lim); }
+  if (!cands.length) { $('ghostInfo').textContent = 'Ei sopivia ajoja tälle reitille'; renderGhostBadge(); return; }
+  const total = r => r.t[Math.min(r.t.length - 1, Math.floor(S.route.len / GHOST_STEP))];
+  S.ghost = cands.reduce((a, b) => total(b) < total(a) ? b : a);
+  const g = S.ghost;
+  $('ghostInfo').textContent = `${g.source === 'raakki' ? 'RÄÄKKI' : 'ulkoajo'} ${new Date(g.date).toLocaleDateString('fi-FI')}` +
+    `${g.bike ? ' · ' + (BIKES[g.bike]?.short || g.bike) : ''} · ${fmtTime(total(g))}`;
+  lastDraw = 0; renderGhostBadge();
+}
+const ghostT = d => { const t = S.ghost.t, x = d / GHOST_STEP, i = Math.floor(x);
+  return i + 1 < t.length ? t[i] + (t[i + 1] - t[i]) * (x - i) : t[t.length - 1]; };
+function ghostDist(el) {                       // where the ghost is at my elapsed time
+  const t = S.ghost.t; if (el >= t[t.length - 1]) return (t.length - 1) * GHOST_STEP;
+  let lo = 0, hi = t.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (t[m] <= el) lo = m; else hi = m; }
+  return (lo + (el - t[lo]) / Math.max(1e-6, t[hi] - t[lo])) * GHOST_STEP;
+}
+function ghostActive() { return S.ghost && S.route && S.dist < S.route.len && (S.ghost.t.length - 1) * GHOST_STEP >= S.dist; }
+function renderGhostBadge() {
+  const el = $('ghostBadge');
+  if (!S.ghost || !S.route) { el.style.display = 'none'; return; }
+  el.style.display = '';
+  if (!ghostActive() || S.elapsed < 1) { el.textContent = 'Haamu ' + (S.dist >= S.route.len ? 'maalissa' : 'valmiina'); el.className = 'ghostBadge'; return; }
+  const gap = Math.round(S.elapsed - ghostT(S.dist));            // + = I am behind
+  const m = Math.floor(Math.abs(gap) / 60), sec = String(Math.abs(gap) % 60).padStart(2, '0');
+  el.textContent = `Haamu ${gap > 0 ? '+' : '−'}${m}:${sec} ${gap > 0 ? 'jäljessä' : 'edellä'}`;
+  el.className = 'ghostBadge ' + (gap > 0 ? 'behind' : 'ahead');
+}
+// ghost packs: {format:"raakki-haamut", route, ghosts:[{date, name, bike, source, t:[…]}]} → merged into the selected route
+async function importGhostPack(pack) {
+  if (!S.route) throw new Error('Valitse ensin reitti, jolle haamut tuodaan');
+  if (!confirm(`Tuodaanko ${pack.ghosts.length} haamuajoa reitille "${S.route.name}"?`)) return;
+  const have = await ghostsLoad(S.route.name), ids = new Set(have.map(g => g.date + g.name));
+  const add = pack.ghosts.filter(g => Array.isArray(g.t) && !ids.has(g.date + g.name)).map(g => ({ ...g, source: g.source || 'ulko' }));
+  await ghostsSave(S.route.name, have.concat(add));
+  log(`Haamuja tuotu ${add.length} (reitti ${S.route.name})`); pickGhost();
+}
+$('selGhost').onchange = pickGhost; $('selGhostSrc').onchange = pickGhost;
+try { const g = JSON.parse(localStorage.getItem('polku_ghost') || 'null'); if (g) { $('selGhost').value = g.mode; $('selGhostSrc').value = g.src; } } catch {}
+
+// ---------- history backup (export / import) ----------
+$('btnHistExport').onclick = async () => {
+  const rides = await ridesAll();
+  const ghosts = await dbStore('ghosts', 'readonly', st => st.getAll()).catch(() => []);
+  const blob = JSON.stringify({ format: 'raakki-historia', version: 1, exported: new Date().toISOString(), rides, ghosts });
+  shareFile(new File([blob], 'raakki_historia_' + new Date().toISOString().slice(0, 10) + '.json', { type: 'application/json' }));
+  log(`Historia: ${rides.length} ajoa viety`);
+};
+async function importHistory(pack) {
+  let n = 0;
+  for (const r of pack.rides || []) { await ridePut(r); n++; }
+  for (const g of pack.ghosts || []) await dbStore('ghosts', 'readwrite', st => st.put(g));
+  log(`Historia tuotu: ${n} ajoa`); pickGhost();
+}
+
+// ================= Strava: direct upload =================
+// Martti's own Strava API app. Client ID + Secret are typed in once and stay in this iPad's browser only.
+// OAuth: authorize → back to this page with ?code → token exchange → upload FIT with name and description.
+const SV = { get: k => { try { return JSON.parse(localStorage.getItem('raakki_strava') || '{}')[k]; } catch { return undefined; } },
+  set(o) { let c = {}; try { c = JSON.parse(localStorage.getItem('raakki_strava') || '{}'); } catch {} Object.assign(c, o);
+    try { localStorage.setItem('raakki_strava', JSON.stringify(c)); } catch {} } };
+const rideName = () => `Rääkki - ${S.route ? S.route.name : 'vapaa ajo'}`;
+function stravaUi() {
+  const ok = !!SV.get('refresh');
+  $('stravaState').textContent = ok ? `Kirjautunut: ${SV.get('athlete') || 'Strava'}` : 'Ei kirjautunut';
+  $('btnStravaLogin').textContent = ok ? 'Kirjaudu uudelleen' : 'Kirjaudu Stravaan';
+  $('btnStrava').disabled = !ok;
+  $('inStravaId').value = SV.get('id') || '';
+  $('inStravaSecret').placeholder = SV.get('secret') ? '•••••• (tallennettu)' : 'Client Secret';
+}
+$('btnStravaLogin').onclick = () => {
+  const id = $('inStravaId').value.trim(), secret = $('inStravaSecret').value.trim() || SV.get('secret');
+  if (!id || !secret) { setStatus('Anna Stravan Client ID ja Client Secret'); return; }
+  if (S.running) { setStatus('Pysäytä ajo ennen kirjautumista'); return; }
+  try { localStorage.setItem('polku_samples', JSON.stringify(S.samples)); } catch {}
+  const state = Math.random().toString(36).slice(2);
+  SV.set({ id, secret, state });
+  location.href = 'https://www.strava.com/oauth/authorize?' + new URLSearchParams({ client_id: id,
+    redirect_uri: location.origin + location.pathname, response_type: 'code', approval_prompt: 'auto',
+    scope: 'read,activity:write', state });
+};
+$('btnStravaLogout').onclick = () => { SV.set({ refresh: null, access: null, expires: 0, athlete: null }); stravaUi(); log('Strava: kirjauduttu ulos'); };
+async function stravaToken(body) {
+  const r = await fetch('https://www.strava.com/oauth/token', { method: 'POST', body: new URLSearchParams(body) });
+  const j = await r.json(); if (!r.ok) throw new Error(j.message || 'HTTP ' + r.status);
+  SV.set({ access: j.access_token, refresh: j.refresh_token, expires: j.expires_at });
+  if (j.athlete) SV.set({ athlete: `${j.athlete.firstname || ''} ${j.athlete.lastname || ''}`.trim() });
+  return j.access_token;
+}
+async function stravaAccess() {
+  if (SV.get('access') && SV.get('expires') * 1000 > Date.now() + 120000) return SV.get('access');
+  return stravaToken({ client_id: SV.get('id'), client_secret: SV.get('secret'), grant_type: 'refresh_token', refresh_token: SV.get('refresh') });
+}
+(async () => {                                  // returning from Strava's authorize page
+  const q = new URLSearchParams(location.search);
+  if (!q.has('code') && !q.has('error')) return;
+  history.replaceState(null, '', location.pathname + location.hash);
+  if (q.get('error')) { log('Strava: lupa evättiin'); return; }
+  if (q.get('state') !== SV.get('state')) { log('Strava: tila ei täsmää, kirjautuminen hylättiin'); return; }
+  if (!(q.get('scope') || '').includes('activity:write')) log('Strava: lupa ladata suorituksia puuttuu – kirjaudu uudelleen ja hyväksy se');
+  try { await stravaToken({ client_id: SV.get('id'), client_secret: SV.get('secret'), code: q.get('code'), grant_type: 'authorization_code' });
+    log('Strava: kirjautuminen onnistui'); setStatus('Strava yhdistetty'); }
+  catch (e) { log('Strava-kirjautuminen: ' + errText(e) + (e instanceof TypeError ? ' – selain esti yhteyden (CORS); tarvitaan välipalvelin' : ''));
+    setStatus('Strava-kirjautuminen epäonnistui – katso loki'); }
+  stravaUi();
+})();
+$('btnStrava').onclick = async () => {
+  if (S.samples.length < 10) { setStatus('Liian lyhyt ajo ladattavaksi'); return; }
+  if (S.running) { S.running = false; updateRunUi(); }
+  const btn = $('btnStrava'); btn.disabled = true;
+  try {
+    setStatus('Ladataan Stravaan…');
+    const token = await stravaAccess();
+    const bytes = buildFit(S.samples.map(s => ({ ...s, d: s.dm ?? s.d })));
+    const B = BIKES[S.bike], fd = new FormData();
+    fd.append('file', new Blob([bytes], { type: 'application/octet-stream' }), 'raakki.fit');
+    fd.append('data_type', 'fit');
+    fd.append('name', rideName());
+    fd.append('description', `RÄÄKKI ${VERSION} · ${B.name} · mäet ${Math.round(S.diff * 100)} % · massa ${S.mass.toFixed(1).replace('.', ',')} kg`);
+    fd.append('trainer', '1');
+    fd.append('sport_type', 'VirtualRide');
+    fd.append('external_id', 'raakki-' + S.samples[0].t);
+    let r = await fetch('https://www.strava.com/api/v3/uploads', { method: 'POST', headers: { Authorization: 'Bearer ' + token }, body: fd });
+    let j = await r.json(); if (!r.ok) throw new Error(j.message || j.error || 'HTTP ' + r.status);
+    for (let i = 0; i < 30 && !j.activity_id && !j.error; i++) {
+      await new Promise(res => setTimeout(res, 2000));
+      r = await fetch('https://www.strava.com/api/v3/uploads/' + j.id, { headers: { Authorization: 'Bearer ' + token } }); j = await r.json();
+    }
+    if (j.error) throw new Error(j.error);
+    if (!j.activity_id) throw new Error('Strava käsittelee vielä – tarkista Stravasta hetken päästä');
+    S.savedCount = S.samples.length; updateRunUi(); saveRideToHistory('strava');
+    const url = 'https://www.strava.com/activities/' + j.activity_id;
+    log('Strava: ladattu ' + url); setStatus('Ladattu Stravaan ✓');
+    $('stravaLink').href = url; $('stravaLink').style.display = '';
+  } catch (e) {
+    log('Strava-lataus: ' + errText(e) + (e instanceof TypeError ? ' – selain esti yhteyden (CORS)' : ''));
+    setStatus('Strava-lataus epäonnistui – tallenna FIT ja lataa käsin');
+  } finally { btn.disabled = !SV.get('refresh'); }
+};
+stravaUi();
+
+$('btnKReset').onclick = () => { S.k = 1.6; try { localStorage.setItem('polku_k', '1.600'); } catch {} log('Kalibrointi nollattu (k = 1,6)'); showK(); };
+function showK() { $('kInfo').textContent = `Trainerin kalibrointi k = ${S.k.toFixed(2).replace('.', ',')}`; }
+setInterval(showK, 5000); setTimeout(showK, 0);
 // ---------- Menu ----------
 const setMenu = open => { document.body.classList.toggle('menuOpen', open); };
 $('btnMenu').onclick = () => setMenu(true);
