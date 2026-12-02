@@ -120,6 +120,7 @@
   <button id="btnRun" class="run">▶ Aloita</button>
   <span id="status" style="color:var(--dim);font-size:13px"></span>
   <span style="flex:1"></span>
+  <button id="btnShot" title="Kuva ajosta">📷</button>
   <button id="btnMenu">☰ Valikko</button>
   <button id="btnFull" title="Koko ruutu">⛶</button>
   <button id="btnTv" title="TV-näkymä peilaukseen">📺 TV</button>
@@ -220,7 +221,7 @@
 
 <script>
 'use strict';
-const VERSION = 'v0.28';
+const VERSION = 'v0.29';
 document.getElementById('ver').textContent = VERSION;
 document.title = 'RÄÄKKI ' + VERSION;
 // ---------- UUIDs (Bluetooth SIG) ----------
@@ -261,6 +262,7 @@ const CLOTHES_KG = 1.5;   // shoes, helmet, kit on top of the morning scale weig
 const P = { g:9.81, rho:1.2, cda:0.38, crr:0.006, eff:0.976 };
 
 // ---------- State ----------
+let lastPhotoCap = '';
 const S = {
   gear: 11, mode: 'vsim', front: 34, cog: 14, k: 1.6, diff: 0.5, steadySince: 0, gradeChangedAt: 0, lastSim: null, grade: 0, mass: 97, rider: 86, bike: 'road',
   power: 0, cad: 0, cadEma: 0, hr: null, speed: 0, dist: 0,
@@ -795,6 +797,7 @@ function fillRouteSelect(selectName) {
   if (selectName !== undefined) sel.value = selectName;
 }
 function selectRoute(name) {
+  $('photoImg').removeAttribute('src'); lastPhotoCap = '';
   S.route = loadRoutes().find(r => r.name === name) || null;
   $('routePanel').style.display = S.route ? '' : 'none';
   for (const id of ['btnGradeDown', 'btnGradeUp', 'inGrade']) $(id).disabled = !!S.route;
@@ -857,7 +860,7 @@ function updateRouteGrade() {
 // ---------- Drawing ----------
 let mapCache = null, lastDraw = 0;
 function setupCanvas(cv) {
-  const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
+  const sn = cv._snap, dpr = sn ? sn.s : (window.devicePixelRatio || 1), w = sn ? sn.w : cv.clientWidth, h = sn ? sn.h : cv.clientHeight;
   if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); mapCache = null; }
   const ctx = cv.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); return { ctx, w, h };
 }
@@ -892,7 +895,7 @@ function drawRoute() {
         ctx.beginPath(); ctx.moveTo(X1, Y1); ctx.lineTo(X2, Y2); ctx.strokeStyle = i < k ? '#55595f' : gradeColor(r.grade[i]); ctx.stroke(); }
     } else { stroke(0, n - 1, C.line); if (k > 0) stroke(0, k, C.acc); }
     ctx.fillStyle = C.dim; ctx.font = '10px -apple-system, sans-serif';
-    ctx.fillText(S.mapZoom ? '1 km · napauta: koko reitti' : 'napauta: zoomaa', 8, h - 7);
+    if (!S.snap) ctx.fillText(S.mapZoom ? '1 km · napauta: koko reitti' : 'napauta: zoomaa', 8, h - 7);
     for (const p of S.photos) {                 // photo spots
       const [px, py] = P_(Math.min(n - 1, Math.round(p.d / r.step)));
       ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(px, py, S.mapZoom ? 5 : 3.5, 0, 7); ctx.fill();
@@ -1238,7 +1241,7 @@ function nextPhoto() {
   const p = photoQueue.shift();
   if (!p) { hidePhoto(); return; }
   $('photoImg').src = p.src; $('photoBg').src = p.src;
-  $('photoCap').textContent = [p.caption, p.date].filter(Boolean).join(' · ');
+  $('photoCap').textContent = lastPhotoCap = [p.caption, p.date].filter(Boolean).join(' · ');
   $('photoPop').classList.add('show');
   clearTimeout(photoTimer); photoTimer = setTimeout(() => { photoTimer = null; nextPhoto(); }, photoQueue.length >= 2 ? 5000 : PHOTO_SHOW_MS);  // several at one spot → 5 s each
 }
@@ -1451,7 +1454,7 @@ $('btnStrava').onclick = async () => {
     fd.append('file', new Blob([bytes], { type: 'application/octet-stream' }), 'raakki.fit');
     fd.append('data_type', 'fit');
     fd.append('name', rideName());
-    fd.append('description', `RÄÄKKI ${VERSION} · ${B.name} · mäet ${Math.round(S.diff * 100)} % · massa ${S.mass.toFixed(1).replace('.', ',')} kg`);
+    fd.append('description', `Ridden with RÄÄKKI ${VERSION}, a training app by Martti Vilminko · Virtual ${B.name} · Total mass ${S.mass.toFixed(1)} kg`);
     fd.append('trainer', '1');
     fd.append('sport_type', 'VirtualRide');
     fd.append('external_id', 'raakki-' + S.samples[0].t);
@@ -1477,6 +1480,75 @@ stravaUi();
 $('btnKReset').onclick = () => { S.k = 1.6; try { localStorage.setItem('polku_k', '1.600'); } catch {} log('Kalibrointi nollattu (k = 1,6)'); showK(); };
 function showK() { $('kInfo').textContent = `Trainerin kalibrointi k = ${S.k.toFixed(2).replace('.', ',')}`; }
 setInterval(showK, 5000); setTimeout(showK, 0);
+
+// ================= 📷 ride snapshot (1920×1080 JPEG → share sheet → Photos → add to Strava) =================
+async function rideSnapshot() {
+  const W = 1920, H = 1080, c = document.createElement('canvas'); c.width = W; c.height = H;
+  const x = c.getContext('2d'), F = '-apple-system, "Helvetica Neue", Arial, sans-serif';
+  const bg = '#0d0f12', tile = '#181b20', dim = '#8a929c', txt = '#eceae6', acc = '#f0b33c';
+  x.fillStyle = bg; x.fillRect(0, 0, W, H);
+  const rr = (X, Y, w, h, r = 18) => { x.beginPath(); x.roundRect ? x.roundRect(X, Y, w, h, r) : x.rect(X, Y, w, h); };
+  // header
+  x.fillStyle = txt; x.font = `800 44px ${F}`; x.textBaseline = 'middle'; x.fillText('RÄÄKKI', 40, 52);
+  const hw = x.measureText('RÄÄKKI').width;
+  x.fillStyle = acc; x.font = `600 40px ${F}`;
+  x.fillText(S.route ? S.route.name : 'Vapaa ajo', 40 + hw + 30, 52);
+  x.fillStyle = dim; x.font = `400 28px ${F}`; x.textAlign = 'right';
+  const d0 = S.samples.length ? new Date(S.samples[0].t) : new Date();
+  x.fillText(`${d0.toLocaleDateString('fi-FI')} · ${BIKES[S.bike].short} · ${VERSION}`, W - 40, 52); x.textAlign = 'left';
+  // stats
+  let asc = 0; for (let i = 1; i < S.samples.length; i++) { const a = +S.samples[i].alt, b = +S.samples[i - 1].alt; if (a > b) asc += a - b; }
+  const hrs = S.samples.map(r => +r.hr).filter(v => v > 0), hrAvg = hrs.length ? Math.round(hrs.reduce((a, b) => a + b, 0) / hrs.length) : null;
+  const vAvg = S.elapsed > 0 ? S.dist / S.elapsed * 3.6 : 0;
+  const stats = [['Aika', fmtTime(S.elapsed), ''], ['Matka', (S.dist / 1000).toFixed(1), 'km'], ['Keskiteho', $('vAvg').textContent, 'W'],
+    ['Keskinopeus', vAvg.toFixed(1), 'km/h'], ['Nousua', S.samples.length ? Math.round(asc) : '–', 'm'], ['Keskisyke', hrAvg ?? '–', 'bpm']];
+  const sw = (W - 80 - 5 * 16) / 6;
+  stats.forEach(([k, v, u], i) => {
+    const X = 40 + i * (sw + 16), Y = 100; x.fillStyle = tile; rr(X, Y, sw, 150); x.fill();
+    x.fillStyle = dim; x.font = `600 22px ${F}`; x.fillText(k.toUpperCase(), X + 24, Y + 34);
+    x.fillStyle = txt; x.font = `700 64px ${F}`; x.fillText(String(v), X + 24, Y + 98);
+    const vw = x.measureText(String(v)).width; x.fillStyle = dim; x.font = `600 26px ${F}`; x.fillText(u, X + 24 + vw + 10, Y + 110);
+  });
+  // ghost line
+  const gb = $('ghostBadge'); let top = 270;
+  if (gb.style.display !== 'none' && gb.textContent) {
+    x.fillStyle = /ahead/.test(gb.className) ? '#3ecf8e' : /behind/.test(gb.className) ? '#ff6b5e' : '#2bb3c9';
+    x.font = `600 30px ${F}`; x.fillText(gb.textContent, 40, 292); top = 320; }
+  // panels: map left, photo (if any) + profile right
+  const drawFit = (src, X, Y, w, h, cover) => {
+    const sw2 = src.naturalWidth || src.width, sh2 = src.naturalHeight || src.height; if (!sw2 || !sh2) return;
+    const s = cover ? Math.max(w / sw2, h / sh2) : Math.min(w / sw2, h / sh2), dw = sw2 * s, dh = sh2 * s;
+    x.save(); rr(X, Y, w, h); x.clip(); x.drawImage(src, X + (w - dw) / 2, Y + (h - dh) / 2, dw, dh); x.restore(); };
+  const panel = (X, Y, w, h) => { x.fillStyle = tile; rr(X, Y, w, h); x.fill(); };
+  const bottom = H - 40, mapW = 640, rX = 40 + mapW + 20, rW = W - 40 - rX;
+  const img = $('photoImg'), hasPhoto = S.route && img.getAttribute('src') && img.complete && img.naturalWidth > 0;
+  const ph = Math.round((bottom - top) * 0.62), profH = hasPhoto ? bottom - top - ph - 20 : bottom - top;
+  const SC = 2, zoom = S.mapZoom;
+  if (S.route) {                                   // redraw map + profile at snapshot size, then restore
+    S.snap = true; S.mapZoom = false;
+    $('cvMap')._snap = { w: mapW / SC, h: (bottom - top) / SC, s: SC }; $('cvProfile')._snap = { w: rW / SC, h: profH / SC, s: SC };
+    mapCache = null; lastDraw = 0; drawRoute();
+  }
+  if (S.route) {
+    panel(40, top, mapW, bottom - top); drawFit($('cvMap'), 40, top, mapW, bottom - top, false);
+    if (hasPhoto) {
+      x.fillStyle = '#000'; rr(rX, top, rW, ph); x.fill(); drawFit(img, rX, top, rW, ph, false);
+      if (lastPhotoCap) { x.fillStyle = 'rgba(0,0,0,.55)'; x.fillRect(rX, top + ph - 52, rW, 52);
+        x.fillStyle = txt; x.font = `400 24px ${F}`; x.fillText(lastPhotoCap, rX + 20, top + ph - 26); }
+      panel(rX, top + ph + 20, rW, bottom - top - ph - 20); drawFit($('cvProfile'), rX, top + ph + 20, rW, bottom - top - ph - 20, false);
+    } else { panel(rX, top, rW, bottom - top); drawFit($('cvProfile'), rX, top, rW, bottom - top, false); }
+  } else { panel(40, top, W - 80, bottom - top); x.fillStyle = dim; x.font = `600 36px ${F}`; x.textAlign = 'center';
+    x.fillText('Vapaa ajo ilman reittiä', W / 2, (top + bottom) / 2); x.textAlign = 'left'; }
+  if (S.route) { delete $('cvMap')._snap; delete $('cvProfile')._snap; S.snap = false; S.mapZoom = zoom; mapCache = null; lastDraw = 0; drawRoute(); }
+  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.9));
+  const name = 'Raakki_' + (S.route ? S.route.name.replace(/\W+/g, '_') + '_' : '') + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.jpg';
+  return new File([blob], name, { type: 'image/jpeg' });
+}
+$('btnShot').onclick = async () => {
+  try { const f = await rideSnapshot(); if (await shareFile(f)) setStatus('Kuva valmis: tallenna Kuviin ja lisää Stravassa ajoon'); }
+  catch (e) { log('Kuva: ' + errText(e)); setStatus('Kuvan teko epäonnistui'); }
+};
+
 // ---------- Menu ----------
 const setMenu = open => { document.body.classList.toggle('menuOpen', open); };
 $('btnMenu').onclick = () => setMenu(true);
