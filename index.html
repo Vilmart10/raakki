@@ -225,7 +225,7 @@
 
 <script>
 'use strict';
-const VERSION = 'v0.30';
+const VERSION = 'v0.31';
 document.getElementById('ver').textContent = VERSION;
 document.title = 'RÄÄKKI ' + VERSION;
 // ---------- UUIDs (Bluetooth SIG) ----------
@@ -551,7 +551,11 @@ function updateDots() {
 $('btnTrainer').onclick = () => { keepAwake(); connectTrainer(); };
 $('btnHr').onclick = connectHr;
 $('btnDemo').onclick = () => { S.demo = !S.demo; updateDots(); setStatus(S.demo ? 'Demo mode – no trainer' : ''); };
-$('btnRun').onclick = () => { S.running = !S.running; updateRunUi(); keepAwake(); };
+$('btnRun').onclick = () => {
+  // first Start of the day: pick up the morning weight from the clipboard (copied by the Shortcut that launches RÄÄKKI)
+  if (!S.running && !S.samples.length && S.riderDate !== new Date().toLocaleDateString('en-GB')) autoWeight();
+  S.running = !S.running; updateRunUi(); keepAwake();
+};
 // Ride state is shown three ways: the run button, a coloured bar on top of the screen, and the unsaved-ride strip.
 function updateRunUi() {
   const has = S.samples.length > 0, b = $('btnRun');
@@ -599,8 +603,17 @@ function setRider(kg, source) {
   return true;
 }
 $('inRider').onchange = e => setRider(+e.target.value, 'manual');
+function weightFrom(t) {
+  if (!t || t.length > 40) return NaN;                       // only a short "86,4 kg"-style text, not any copied text
+  return parseFloat((t.match(/\d+([.,]\d+)?/)?.[0] || '').replace(',', '.'));
+}
+async function autoWeight() {
+  try { const kg = weightFrom(await navigator.clipboard.readText());
+    if (setRider(kg, 'clipboard, automatic')) setStatus(`Rider weight ${S.rider} kg from clipboard`); }
+  catch (e) { log('Auto weight: ' + errText(e)); }
+}
 $('btnPasteWeight').onclick = async () => {
-  try { const t = await navigator.clipboard.readText(); const kg = parseFloat(t.replace(',', '.').match(/\d+([.,]\d+)?/)?.[0]);
+  try { const kg = weightFrom(await navigator.clipboard.readText());
     if (!setRider(kg, 'clipboard')) setStatus('No weight found on the clipboard'); }
   catch (e) { setStatus('Could not read the clipboard'); log('Paste weight: ' + errText(e)); }
 };
