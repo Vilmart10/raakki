@@ -151,10 +151,19 @@
       <option value="sim">Simulaatio ilman vaihteita</option>
     </select>
   </label>
-  <label>Rattaat <input type="number" id="inFront" value="34" min="20" max="60" style="width:60px"> / <input type="number" id="inCog" value="14" min="10" max="40" style="width:60px"></label>
+  <label>Trainerin välitys <input type="number" id="inFront" value="34" min="20" max="60" style="width:60px"> / <input type="number" id="inCog" value="14" min="10" max="40" style="width:60px"></label>
   <label>Mäet <select id="selDiff"><option value="0.25">25 %</option><option value="0.5" selected>50 %</option><option value="0.75">75 %</option><option value="1">100 %</option></select></label>
   <label>Pyörä <select id="selBike"><option value="road">Maantie (Endurace)</option><option value="gravel">Gravel (Grizl)</option></select></label>
-  <label>Kokonaismassa <input type="number" id="inMass" value="97" min="50" max="180"> kg</label>
+  <label>Ajaja <input type="number" id="inRider" value="86" min="40" max="160" step="0.1"> kg</label>
+  <span id="massInfo"></span>
+</div>
+<h3>Pyörän tiedot (valittu pyörä)</h3>
+<div class="settings">
+  <label>Eturattaat <input id="inRings" style="width:80px" placeholder="50/34"></label>
+  <label>Pakka <input id="inCogs" style="width:260px" placeholder="11-12-13-…"></label>
+  <label>Paino <input type="number" id="inBikeKg" min="5" max="30" step="0.1" style="width:70px"> kg</label>
+  <label>Renkaan kehä <input type="number" id="inWheel" min="1.8" max="2.4" step="0.001" style="width:80px"> m</label>
+  <span id="gearInfo"></span>
   <label>Kaltevuus <button id="btnGradeDown" style="padding:6px 14px">−</button>
     <input type="range" id="inGrade" min="-8" max="15" step="0.5" value="0">
     <button id="btnGradeUp" style="padding:6px 14px">+</button></label>
@@ -177,31 +186,43 @@
 
 <script>
 'use strict';
-const VERSION = 'v0.25';
+const VERSION = 'v0.26';
 document.getElementById('ver').textContent = VERSION;
 document.title = 'RÄÄKKI ' + VERSION;
 // ---------- UUIDs (Bluetooth SIG) ----------
 const FTMS = 0x1826, IBD = 0x2AD2, CP = 0x2AD9, FM_STATUS = 0x2ADA, PWR_RANGE = 0x2AD8;
 const HRS = 0x180D, HRM = 0x2A37;
 
-// ---------- Virtual gearing (24 ratios, approx. Zwift-like spread) ----------
-const RATIOS = [0.75,0.87,0.99,1.11,1.23,1.38,1.53,1.68,1.86,2.04,2.22,2.40,
-                2.61,2.82,3.03,3.24,3.49,3.74,3.99,4.24,4.54,4.84,5.14,5.49];
-const WHEEL = 2.105; // m, 700x25c
+// ---------- Virtual gearing: the chosen bike's own drivetrain ----------
+let RATIOS = [2.4], WHEEL = 2.136;       // set by setBike()
+const TRAINER_WHEEL = 2.105;             // what the trainer assumes for its own wheel speed
+// All chainring × cog ratios, sorted; ratios within 3 % of the previous one are dropped
+// (a 2× works like synchro shifting: one sequence of distinct gears).
+function buildRatios(rings, cogs) {
+  const all = [];
+  for (const r of rings) for (const c of cogs) all.push(r / c);
+  all.sort((a, b) => a - b);
+  return all.reduce((out, x) => {
+    if (!out.length || x / out[out.length - 1] > 1.03) out.push(+x.toFixed(3)); return out; }, []);
+}
 
 // ---------- Physics ----------
 // Rolling resistance and CdA fitted from Martti's own outdoor rides (Strava export, 2017–2026):
 // road = Canyon Endurace with power meter (3 000 windows), gravel = Canyon Grizl, power estimated from HR.
 // Values are "outdoor-equivalent": they include typical wind, road surface and drivetrain losses.
-const BIKES = {
-  road:   { label: 'Maantie (Endurace)', crr: 0.0060, cda: 0.38 },
-  gravel: { label: 'Gravel (Grizl)',     crr: 0.0105, cda: 0.40 },
+const BIKE_DEFAULTS = {
+  road:   { label: 'Maantie (Endurace)', crr: 0.0060, cda: 0.38, rings: '50/34', cogs: '11-12-13-14-16-18-20-22-25-28-32', wheel: 2.136, kg: 7.4 },
+  gravel: { label: 'Gravel (Grizl)',     crr: 0.0105, cda: 0.40, rings: '40',    cogs: '10-11-13-15-17-19-21-24-28-32-38-44', wheel: 2.215, kg: 9.3 },
 };
+const BIKES = JSON.parse(JSON.stringify(BIKE_DEFAULTS));
+try { const saved = JSON.parse(localStorage.getItem('polku_bikes') || '{}');
+  for (const k in saved) if (BIKES[k]) for (const f of ['rings', 'cogs', 'wheel', 'kg']) if (saved[k][f] !== undefined) BIKES[k][f] = saved[k][f]; } catch {}
+const nums = t => String(t).split(/[^0-9.]+/).map(Number).filter(x => x > 0);
 const P = { g:9.81, rho:1.2, cda:0.38, crr:0.006, eff:0.976 };
 
 // ---------- State ----------
 const S = {
-  gear: 11, mode: 'vsim', front: 34, cog: 14, k: 1.6, diff: 0.5, steadySince: 0, gradeChangedAt: 0, lastSim: null, grade: 0, mass: 97, bike: 'road',
+  gear: 11, mode: 'vsim', front: 34, cog: 14, k: 1.6, diff: 0.5, steadySince: 0, gradeChangedAt: 0, lastSim: null, grade: 0, mass: 97, rider: 86, bike: 'road',
   power: 0, cad: 0, cadEma: 0, hr: null, speed: 0, dist: 0,
   target: null, lastSent: null, lastSentAt: 0, shiftedAt: 0,
   running: false, elapsed: 0, energy: 0, samples: [],
@@ -353,7 +374,7 @@ function vsimParams() {
   // Test rides showed the Hub follows large Cw values only partly → cap Cw and
   // deliver the rest of the air-drag force through grade at the current wheel speed.
   const cwWanted = S.k * q ** 3 * B, cw = Math.min(CW_CAP, cwWanted);
-  const vReal = Math.max(3, S.cadEma / 60 * realRatio() * WHEEL);
+  const vReal = Math.max(3, S.cadEma / 60 * realRatio() * TRAINER_WHEEL);
   const extraF = (cwWanted - cw) * vReal * vReal;
   const gradeT = Math.max(-15, Math.min(20, ((q * A + extraF) / (M_T * P.g) - P.crr) * 100));
   return { gradeT: Math.round(gradeT * 100) / 100, cw: Math.round(cw * 100) / 100, q, A, B };
@@ -363,7 +384,7 @@ function adaptK() {
   if (Math.abs(S.cad - S.cadEma) > 4) S.steadySince = now;          // cadence not steady
   if (S.mode !== 'vsim' || S.cadEma < 60 || S.power < 60 || Math.abs(S.grade) > 0.5) return;
   if (now - S.shiftedAt < 10000 || now - S.gradeChangedAt < 10000 || now - S.steadySince < 5000) return;
-  const vReal = S.cadEma / 60 * realRatio() * WHEEL;
+  const vReal = S.cadEma / 60 * realRatio() * TRAINER_WHEEL;
   const { q, A, B } = vsimParams();
   const pred = (q * A + q ** 3 * B * vReal * vReal) * vReal;  // power the model asks for
   if (pred < 30) return;
@@ -488,7 +509,16 @@ $('inFront').onchange = e => { S.front = +e.target.value || 34; pushTarget(true)
 $('inCog').onchange = e => { S.cog = +e.target.value || 14; pushTarget(true); };
 function setBike(b, fromRoute) {
   if (!BIKES[b]) b = 'road';
-  S.bike = b; P.crr = BIKES[b].crr; P.cda = BIKES[b].cda; $('selBike').value = b;
+  const prevRatio = RATIOS[S.gear] || realRatio();
+  S.bike = b; const B = BIKES[b]; P.crr = B.crr; P.cda = B.cda; $('selBike').value = b;
+  RATIOS = buildRatios(nums(B.rings), nums(B.cogs)); if (!RATIOS.length) RATIOS = [2.4];
+  WHEEL = +B.wheel || 2.136;
+  // keep the gear closest to what was in use
+  S.gear = RATIOS.reduce((best, r, i) => Math.abs(r - prevRatio) < Math.abs(RATIOS[best] - prevRatio) ? i : best, 0);
+  S.mass = S.rider + (+B.kg || 9) + 2;              // rider + bike + clothes, bottles, shoes
+  $('inRings').value = B.rings; $('inCogs').value = B.cogs; $('inBikeKg').value = B.kg; $('inWheel').value = B.wheel;
+  $('massInfo').textContent = `kokonaismassa ${S.mass.toFixed(1)} kg`;
+  $('gearInfo').textContent = `${RATIOS.length} vaihdetta, ${RATIOS[0].toFixed(2)}–${RATIOS[RATIOS.length - 1].toFixed(2)}`;
   try { localStorage.setItem('polku_bike', b); } catch {}
   if (S.route && !fromRoute) {                      // remember the choice for this route
     const list = loadRoutes(), r = list.find(x => x.name === S.route.name);
@@ -497,8 +527,17 @@ function setBike(b, fromRoute) {
   S.lastSim = null; pushTarget(true); render();
 }
 $('selBike').onchange = e => setBike(e.target.value);
-$('inMass').onchange = e => { S.mass = +e.target.value || 97; try { localStorage.setItem('polku_mass', String(S.mass)); } catch {} pushTarget(true); };
-try { const m = +localStorage.getItem('polku_mass'); if (m >= 50 && m <= 180) { S.mass = m; $('inMass').value = m; } } catch {}
+function saveBikeEdits() {
+  const B = BIKES[S.bike];
+  B.rings = $('inRings').value.trim() || B.rings; B.cogs = $('inCogs').value.trim() || B.cogs;
+  B.kg = +$('inBikeKg').value || B.kg; B.wheel = +$('inWheel').value || B.wheel;
+  const out = {}; for (const k in BIKES) out[k] = { rings: BIKES[k].rings, cogs: BIKES[k].cogs, wheel: BIKES[k].wheel, kg: BIKES[k].kg };
+  try { localStorage.setItem('polku_bikes', JSON.stringify(out)); } catch {}
+  setBike(S.bike, true);
+}
+for (const id of ['inRings', 'inCogs', 'inBikeKg', 'inWheel']) $(id).onchange = saveBikeEdits;
+$('inRider').onchange = e => { S.rider = +e.target.value || 86; try { localStorage.setItem('polku_rider', String(S.rider)); } catch {} setBike(S.bike, true); };
+try { const m = +localStorage.getItem('polku_rider'); if (m >= 40 && m <= 160) { S.rider = m; $('inRider').value = m; } } catch {}
 $('inGrade').oninput = e => { S.grade = +e.target.value; S.gradeChangedAt = performance.now(); render(); };
 $('inGrade').onchange = () => pushTarget(true);
 function setGrade(g) { S.gradeChangedAt = performance.now(); S.grade = Math.max(-8, Math.min(15, Math.round(g * 2) / 2)); $('inGrade').value = S.grade; render(); pushTarget(true); }
@@ -508,7 +547,7 @@ $('btnGradeUp').onclick = () => setGrade(S.grade + 0.5);
 // ---------- Recording export ----------
 const COLS = ['t','el','mode','gear','p','c','hr','v','d','g','tgt','k','gT','cw','lat','lon','alt'];
 function csv() {
-  return '# RÄÄKKI ' + VERSION + ', massa ' + S.mass + ' kg, rattaat ' + S.front + '/' + S.cog + '\n' +
+  return '# RÄÄKKI ' + VERSION + ', massa ' + S.mass.toFixed(1) + ' kg, pyörä ' + S.bike + ' ' + BIKES[S.bike].rings + ' / ' + BIKES[S.bike].cogs + ', trainer ' + S.front + '/' + S.cog + '\n' +
     COLS.join(',') + '\n' + S.samples.map(r => COLS.map(c => r[c]).join(',')).join('\n') + '\n';
 }
 function fileName() { return 'raakki_' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.csv'; }
