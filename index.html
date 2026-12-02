@@ -220,7 +220,7 @@
 
 <script>
 'use strict';
-const VERSION = 'v0.27';
+const VERSION = 'v0.28';
 document.getElementById('ver').textContent = VERSION;
 document.title = 'RÄÄKKI ' + VERSION;
 // ---------- UUIDs (Bluetooth SIG) ----------
@@ -522,8 +522,8 @@ function render() {
   $('vCad').textContent = Math.round(S.cad);
   $('vSpeed').textContent = (S.speed * 3.6).toFixed(1);
   $('vHr').textContent = S.hr ?? '–';
-  $('vGear').textContent = S.mode !== 'sim' ? `${GEARS[S.gear].ring}×${GEARS[S.gear].cog}` : '–';
-  $('vRatio').textContent = S.mode !== 'sim' ? `${S.gear + 1}/${GEARS.length}` : '';
+  $('vGear').textContent = S.mode !== 'sim' ? String(S.gear + 1) : '–';
+  $('vRatio').textContent = S.mode !== 'sim' ? `${GEARS[S.gear].ring}×${GEARS[S.gear].cog} · ${RATIOS[S.gear].toFixed(2)}` : '';
   $('vTarget').textContent = S.target ?? '–';
   $('vTime').textContent = fmtTime(S.elapsed); $('vTime').classList.toggle('hrs', S.elapsed >= 3600);
   if (Math.floor(S.elapsed) % 5 === 0) updateRunUi();
@@ -1348,14 +1348,15 @@ function ghostDist(el) {                       // where the ghost is at my elaps
   return (lo + (el - t[lo]) / Math.max(1e-6, t[hi] - t[lo])) * GHOST_STEP;
 }
 function ghostActive() { return S.ghost && S.route && S.dist < S.route.len && (S.ghost.t.length - 1) * GHOST_STEP >= S.dist; }
+const ghostTag = () => $('selGhost').value === '30d' ? '30 pv' : 'All time';
 function renderGhostBadge() {
   const el = $('ghostBadge');
   if (!S.ghost || !S.route) { el.style.display = 'none'; return; }
   el.style.display = '';
-  if (!ghostActive() || S.elapsed < 1) { el.textContent = 'Haamu ' + (S.dist >= S.route.len ? 'maalissa' : 'valmiina'); el.className = 'ghostBadge'; return; }
+  if (!ghostActive() || S.elapsed < 1) { el.textContent = `Haamu (${ghostTag()}) ` + (S.dist >= S.route.len ? 'maalissa' : 'valmiina'); el.className = 'ghostBadge'; return; }
   const gap = Math.round(S.elapsed - ghostT(S.dist));            // + = I am behind
   const m = Math.floor(Math.abs(gap) / 60), sec = String(Math.abs(gap) % 60).padStart(2, '0');
-  el.textContent = `Haamu ${gap > 0 ? '+' : '−'}${m}:${sec} ${gap > 0 ? 'jäljessä' : 'edellä'}`;
+  el.textContent = `${m}:${sec} ${gap > 0 ? 'jäljessä' : 'edellä'} haamua (${ghostTag()})`;
   el.className = 'ghostBadge ' + (gap > 0 ? 'behind' : 'ahead');
 }
 // ghost packs: {format:"raakki-haamut", route, ghosts:[{date, name, bike, source, t:[…]}]} → merged into the selected route
@@ -1403,6 +1404,8 @@ function stravaUi() {
 $('btnStravaLogin').onclick = () => {
   const id = $('inStravaId').value.trim(), secret = $('inStravaSecret').value.trim() || SV.get('secret');
   if (!id || !secret) { setStatus('Anna Stravan Client ID ja Client Secret'); return; }
+  if (!/^\d{3,10}$/.test(id)) { setStatus('Client ID on pelkkä numero (Strava → Asetukset → My API Application)'); return; }
+  if (!/^[0-9a-f]{40}$/i.test(secret)) { setStatus('Client Secret on 40 merkin heksajono – tarkista'); return; }
   if (S.running) { setStatus('Pysäytä ajo ennen kirjautumista'); return; }
   try { localStorage.setItem('polku_samples', JSON.stringify(S.samples)); } catch {}
   const state = Math.random().toString(36).slice(2);
