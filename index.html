@@ -197,6 +197,12 @@
   <span id="ghostInfo"></span>
   <button id="btnHistExport">Back up history</button>
 </div>
+<h3>Photos</h3>
+<div class="settings">
+  <span id="libInfo"></span>
+  <span style="color:var(--dim);font-size:13px">Import library parts with "Add route".</span>
+  <button id="btnLibClear">Clear photo library</button>
+</div>
 <h3 id="saveSection">Save</h3>
 <div class="settings">
   <button id="btnStrava" style="border-color:#fc4c02;color:#fc4c02;font-weight:600">Upload to Strava</button>
@@ -225,7 +231,7 @@
 
 <script>
 'use strict';
-const VERSION = 'v0.31';
+const VERSION = 'v0.32';
 document.getElementById('ver').textContent = VERSION;
 document.title = 'RÄÄKKI ' + VERSION;
 // ---------- UUIDs (Bluetooth SIG) ----------
@@ -1215,9 +1221,9 @@ try { const k = +localStorage.getItem('polku_k'); if (k >= 0.8 && k <= 2.5) S.k 
 // Routes stay in localStorage; photos (megabytes) go to IndexedDB, one record per route.
 function photoDb() {
   return new Promise((res, rej) => {
-    const r = indexedDB.open('raakki_photos', 2);
-    r.onupgradeneeded = () => { const db = r.result;                     // v1: route photos; v2: ride history, ghosts
-      for (const s of ['routes', 'rides', 'ghosts']) if (!db.objectStoreNames.contains(s)) db.createObjectStore(s, { keyPath: 'id' }); };
+    const r = indexedDB.open('raakki_photos', 3);
+    r.onupgradeneeded = () => { const db = r.result;                     // v1: route photos; v2: ride history, ghosts; v3: photo library
+      for (const s of ['routes', 'rides', 'ghosts', 'libidx', 'libimg']) if (!db.objectStoreNames.contains(s)) db.createObjectStore(s, { keyPath: 'id' }); };
     r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
   });
 }
@@ -1239,8 +1245,9 @@ async function loadRoutePhotos() {
   S.photos = []; photoQueue = []; hidePhoto(); lastRd = null;
   if (!name) return;
   const ph = await photosLoad(name);
+  const lib = await libraryPhotosFor(S.route, ph).catch(e => { log('Photo library: ' + errText(e)); return []; });
   if (S.route && S.route.name === name) {
-    S.photos = ph.slice().sort((a, b) => a.d - b.d);
+    S.photos = ph.concat(lib).sort((a, b) => a.d - b.d);
     if (S.photos.length) log(`Route has ${S.photos.length} photos`);
     lastDraw = 0; drawRoute();
   }
@@ -1279,10 +1286,69 @@ $('lightbox').onclick = () => {
 };
 $('photoClose').onclick = e => { e.stopPropagation(); photoQueue = []; hidePhoto(); };
 
+
+// ================= Photo library: all own Strava photos with a location, matched to any route =================
+// Library pack: {format:"raakki-kuvakirjasto", version:1, part, parts, photos:[{id, lat, lon, date, caption, src}]}
+// Stored as a small index (libidx) + the images (libimg), so matching a route reads only the index.
+const LIB_NEAR = 40;                                  // photo taken within 40 m of the route
+async function libraryPhotosFor(route, packPhotos) {
+  if (!route) return [];
+  const idx = await dbStore('libidx', 'readonly', st => st.getAll()).catch(() => []);
+  if (!idx.length) return [];
+  const n = route.lat.length, cl = Math.cos(route.lat[0] * Math.PI / 180);
+  const RX = new Float64Array(n), RY = new Float64Array(n);
+  let x0 = 1e18, x1 = -1e18, y0 = 1e18, y1 = -1e18;
+  for (let i = 0; i < n; i++) { RX[i] = route.lon[i] * cl * 111320; RY[i] = route.lat[i] * 110540;
+    x0 = Math.min(x0, RX[i]); x1 = Math.max(x1, RX[i]); y0 = Math.min(y0, RY[i]); y1 = Math.max(y1, RY[i]); }
+  const hits = [];
+  for (const p of idx) {
+    const px = p.lon * cl * 111320, py = p.lat * 110540;
+    if (px < x0 - LIB_NEAR || px > x1 + LIB_NEAR || py < y0 - LIB_NEAR || py > y1 + LIB_NEAR) continue;
+    // every pass of the route near the photo counts (out-and-back, loops): best point of each run within range
+    let best = -1, bestD = 1e9;
+    const flush = () => { if (best >= 0) hits.push({ id: p.id, d: Math.round(best * route.step), caption: p.caption, date: p.date }); best = -1; bestD = 1e9; };
+    for (let i = 0; i < n; i++) {
+      const dd = Math.hypot(RX[i] - px, RY[i] - py);
+      if (dd <= LIB_NEAR) { if (dd < bestD) { bestD = dd; best = i; } }
+      else if (best >= 0 && dd > LIB_NEAR * 3) flush();
+    }
+    flush();
+  }
+  // skip photos the route pack already has (same day, same spot)
+  const dup = h => packPhotos.some(q => q.date === h.date && Math.abs(q.d - h.d) < 60);
+  const keep = hits.filter(h => !dup(h));
+  if (!keep.length) return [];
+  const imgs = await dbStore('libimg', 'readonly', st => { const out = []; let k = 0;
+    for (const h of keep) { const q = st.get(h.id); q.onsuccess = () => { out[k++] = q.result; }; } return { set onsuccess(f) { f(); }, result: out }; });
+  const src = new Map((imgs || []).filter(Boolean).map(r => [r.id, r.src]));
+  const res = keep.filter(h => src.has(h.id)).map(h => ({ d: h.d, src: src.get(h.id), caption: h.caption, date: h.date, lib: true }));
+  if (res.length) log(`Photo library: ${res.length} photos along "${route.name}"`);
+  return res;
+}
+async function importLibrary(pack) {
+  const ph = (pack.photos || []).filter(p => p.id && isFinite(p.lat) && isFinite(p.lon) && typeof p.src === 'string' && p.src.startsWith('data:image/'));
+  await dbStore('libimg', 'readwrite', st => { for (const p of ph) st.put({ id: String(p.id), src: p.src }); });
+  await dbStore('libidx', 'readwrite', st => { for (const p of ph) st.put({ id: String(p.id), lat: +p.lat, lon: +p.lon, date: String(p.date || ''), caption: String(p.caption || '') }); });
+  const total = (await dbStore('libidx', 'readonly', st => st.count()).catch(() => 0)) || 0;
+  setStatus(`Photo library part ${pack.part || 1}/${pack.parts || 1}: ${ph.length} photos (library total ${total})`);
+  showLibInfo(); loadRoutePhotos();
+}
+async function showLibInfo() {
+  const n = (await dbStore('libidx', 'readonly', st => st.count()).catch(() => 0)) || 0;
+  $('libInfo').textContent = n ? `Photo library: ${n} photos` : 'Photo library: empty';
+}
+$('btnLibClear').onclick = async () => {
+  if (!confirm('Remove the whole photo library from this iPad? Route packs keep their own photos.')) return;
+  await dbStore('libidx', 'readwrite', st => st.clear()); await dbStore('libimg', 'readwrite', st => st.clear());
+  showLibInfo(); loadRoutePhotos(); log('Photo library cleared');
+};
+showLibInfo();
+
 async function importPack(text, fileName) {
   const pack = JSON.parse(text);
   if (pack.format === 'raakki-haamut') return importGhostPack(pack);
   if (pack.format === 'raakki-historia') return importHistory(pack);
+  if (pack.format === 'raakki-kuvakirjasto') return importLibrary(pack);
   if (pack.format !== 'raakki-reitti' || !pack.route || !Array.isArray(pack.route.lat)) throw new Error('Unknown route pack');
   const name = (prompt('Route name', pack.route.name || fileName) || '').trim();
   if (!name) return;
