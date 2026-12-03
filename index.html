@@ -231,7 +231,7 @@
 
 <script>
 'use strict';
-const VERSION = 'v0.32';
+const VERSION = 'v0.33';
 document.getElementById('ver').textContent = VERSION;
 document.title = 'RÄÄKKI ' + VERSION;
 // ---------- UUIDs (Bluetooth SIG) ----------
@@ -512,7 +512,7 @@ function tick() {
     {
       const vp = S.mode === 'vsim' ? vsimParams() : null;
       const pos = routePos();
-      S.samples.push({ t: new Date().toISOString(), el: Math.floor(S.elapsed), mode: S.mode, gear: S.gear + 1,
+      S.samples.push({ t: new Date().toISOString(), el: Math.floor(S.elapsed), mode: S.mode, ...(S.demo ? { demo: 1 } : {}), gear: S.gear + 1,
         p: Math.round(S.power), c: Math.round(S.cad), hr: S.hr ?? '', v: (S.speed * 3.6).toFixed(2),
         d: Math.round(S.dist), g: S.grade, tgt: S.target ?? '', k: S.k.toFixed(3),
         gT: vp ? vp.gradeT : '', cw: vp ? vp.cw : '',
@@ -559,7 +559,7 @@ $('btnHr').onclick = connectHr;
 $('btnDemo').onclick = () => { S.demo = !S.demo; updateDots(); setStatus(S.demo ? 'Demo mode – no trainer' : ''); };
 $('btnRun').onclick = () => {
   // first Start of the day: pick up the morning weight from the clipboard (copied by the Shortcut that launches RÄÄKKI)
-  if (!S.running && !S.samples.length && S.riderDate !== new Date().toLocaleDateString('en-GB')) autoWeight();
+  if (!S.running && !S.samples.length && !S.demo && S.riderDate !== new Date().toLocaleDateString('en-GB')) autoWeight();
   S.running = !S.running; updateRunUi(); keepAwake();
 };
 // Ride state is shown three ways: the run button, a coloured bar on top of the screen, and the unsaved-ride strip.
@@ -1398,6 +1398,7 @@ function rideTrack(samples, len) {
 }
 async function saveRideToHistory(via) {
   if (!S.route || S.samples.length < 60) return;
+  if (S.samples.some(r => r.demo)) { log('Demo ride – not saved to ride history'); return; }
   const first = S.samples[0], last = S.samples[S.samples.length - 1];
   const t = rideTrack(S.samples, S.route.len);
   const rec = { id: first.t, route: S.route.name, date: first.t.slice(0, 10), source: 'raakki', via,
