@@ -29,6 +29,9 @@
   .tile .v { font-size:clamp(28px,5vw,56px); font-weight:600; font-variant-numeric:tabular-nums; line-height:1.1; }
   .tile .u { font-size:14px; color:var(--dim); margin-left:4px; }
   .tile.big, .tile.wide { grid-column:span 2; }
+  .avg { font-size:.32em; font-weight:600; color:var(--dim); margin-left:.9em; white-space:nowrap; }
+  .avg:empty { display:none; }
+  .tile.big .avg { font-size:.22em; }
   .gradeRow { display:flex; gap:14px; align-items:center; }
   .gradeRow .v { min-width:4.2ch; }
   #cvZoom { flex:1; min-width:0; height:64px; display:block; }
@@ -132,12 +135,11 @@
 <div id="unsaved" class="unsaved"><span id="unsavedText"></span><button id="btnUnsavedSave">Save…</button></div>
 
 <div class="grid">
-  <div class="tile t-power big"><div class="k">Power <span style="text-transform:none;letter-spacing:0">· target <span id="vTarget">–</span> W</span></div><div class="v"><span id="vPower">–</span><span class="u">W</span></div></div>
-  <div class="tile t-gear big gear"><div class="k">Gear</div><div class="v"><span id="vGear">–</span><span class="u" id="vRatio"></span></div></div>
-  <div class="tile t-cad"><div class="k">Cadence</div><div class="v"><span id="vCad">–</span><span class="u">rpm</span></div></div>
-  <div class="tile t-spd"><div class="k">Speed</div><div class="v"><span id="vSpeed">–</span><span class="u">km/h</span></div></div>
-  <div class="tile t-hr"><div class="k">Heart rate</div><div class="v"><span id="vHr">–</span><span class="u">bpm</span></div></div>
-  <div class="tile t-avg"><div class="k">Avg power</div><div class="v"><span id="vAvg">–</span><span class="u">W</span></div></div>
+  <div class="tile t-power big"><div class="k">Power <span style="text-transform:none;letter-spacing:0">· target <span id="vTarget">–</span> W</span></div><div class="v"><span id="vPower">–</span><span class="u">W</span><span class="avg" id="aPower"></span></div></div>
+  <div class="tile t-gear big gear"><div class="k">Gear <span id="gearBike" style="text-transform:none;letter-spacing:0"></span></div><div class="v"><span id="vGear">–</span><span class="u" id="vRatio"></span></div></div>
+  <div class="tile t-cad"><div class="k">Cadence</div><div class="v"><span id="vCad">–</span><span class="u">rpm</span><span class="avg" id="aCad"></span></div></div>
+  <div class="tile t-spd"><div class="k">Speed</div><div class="v"><span id="vSpeed">–</span><span class="u">km/h</span><span class="avg" id="aSpeed"></span></div></div>
+  <div class="tile t-hr wide"><div class="k">Heart rate</div><div class="v"><span id="vHr">–</span><span class="u">bpm</span><span class="avg" id="aHr"></span></div></div>
   <div class="tile t-time"><div class="k">Time</div><div class="v"><span id="vTime">0:00</span></div></div>
   <div class="tile t-dist"><div class="k">Distance</div><div class="v"><span id="vDist">0.00</span><span class="u">km</span></div></div>
   <div class="tile t-grade wide"><div class="k">Grade</div><div class="gradeRow"><div class="v"><span id="vGrade">0.0</span><span class="u">%</span></div><canvas id="cvZoom"></canvas></div></div>
@@ -231,7 +233,7 @@
 
 <script>
 'use strict';
-const VERSION = 'v0.33';
+const VERSION = 'v0.35';
 document.getElementById('ver').textContent = VERSION;
 document.title = 'RÄÄKKI ' + VERSION;
 // ---------- UUIDs (Bluetooth SIG) ----------
@@ -518,6 +520,7 @@ function tick() {
         gT: vp ? vp.gradeT : '', cw: vp ? vp.cw : '',
         lat: pos ? pos.lat.toFixed(6) : '', lon: pos ? pos.lon.toFixed(6) : '', alt: pos ? pos.alt.toFixed(1) : '', dm: S.dist.toFixed(1),
         bike: S.bike, gearTxt: `${GEARS[S.gear].ring}x${GEARS[S.gear].cog}` });
+      aggAdd(S.samples[S.samples.length - 1]);
       if (S.samples.length % 10 === 0) try { localStorage.setItem('polku_samples', JSON.stringify(S.samples)); } catch {}
     }
   }
@@ -529,6 +532,12 @@ function tick() {
 }
 
 // ---------- Render ----------
+// running averages (Strava style: cadence and heart rate without zeros)
+S.agg = { c: 0, cn: 0, hr: 0, hn: 0 };
+function aggAdd(r) { const c = +r.c, h = +r.hr; if (c > 0) { S.agg.c += c; S.agg.cn++; } if (h > 0) { S.agg.hr += h; S.agg.hn++; } }
+function aggReset() { S.agg = { c: 0, cn: 0, hr: 0, hn: 0 }; for (const r of S.samples) aggAdd(r); }
+const avgPower = () => S.elapsed > 0 ? Math.round(S.energy / S.elapsed) : null;
+const avgHr = () => S.agg.hn ? Math.round(S.agg.hr / S.agg.hn) : null;
 const fmtTime = s => { s = Math.floor(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
   return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
 function render() {
@@ -543,7 +552,11 @@ function render() {
   if (Math.floor(S.elapsed) % 5 === 0) updateRunUi();
   $('vDist').textContent = S.route ? (S.dist / 1000).toFixed(1) + '/' + (S.route.len / 1000).toFixed(0) : (S.dist / 1000).toFixed(2);
   drawRoute(); renderGhostBadge();
-  $('vAvg').textContent = S.elapsed > 0 ? Math.round(S.energy / S.elapsed) : '–';
+  const has = S.elapsed >= 5;
+  $('aPower').textContent = has ? `avg ${avgPower()}` : '';
+  $('aCad').textContent = has && S.agg.cn ? `avg ${Math.round(S.agg.c / S.agg.cn)}` : '';
+  $('aSpeed').textContent = has ? `avg ${(S.dist / S.elapsed * 3.6).toFixed(1)}` : '';
+  $('aHr').textContent = has && avgHr() ? `avg ${avgHr()}` : '';
   $('vGrade').textContent = S.grade.toFixed(1);
   $('vGrade').parentElement.style.color = gradeColor(S.grade);
   drawZoom();
@@ -554,8 +567,11 @@ function updateDots() {
 }
 
 // ---------- UI wiring ----------
-$('btnTrainer').onclick = () => { keepAwake(); connectTrainer(); };
-$('btnHr').onclick = connectHr;
+$('btnTrainer').onclick = () => {
+  if (S.connected) { if (!S.running || confirm('Disconnect the trainer during the ride?')) btDisconnect('trainer', 'tapped'); return; }
+  keepAwake(); connectTrainer();
+};
+$('btnHr').onclick = () => { if ($('dotHr').classList.contains('ok')) btDisconnect('hr', 'tapped'); else connectHr(); };
 $('btnDemo').onclick = () => { S.demo = !S.demo; updateDots(); setStatus(S.demo ? 'Demo mode – no trainer' : ''); };
 $('btnRun').onclick = () => {
   // first Start of the day: pick up the morning weight from the clipboard (copied by the Shortcut that launches RÄÄKKI)
@@ -579,6 +595,7 @@ $('inFront').onchange = e => { S.front = +e.target.value || 34; pushTarget(true)
 $('inCog').onchange = e => { S.cog = +e.target.value || 14; pushTarget(true); };
 function setBike(b, fromRoute) {
   if (!BIKES[b]) b = 'road';
+  if ($('gearBike')) $('gearBike').textContent = `(${BIKES[b].short})`;
   const prevRatio = RATIOS[S.gear] || realRatio();
   S.bike = b; const B = BIKES[b]; P.crr = B.crr; P.cda = B.cda; $('selBike').value = b;
   GEARS = buildGears(B.rings, B.cogs); RATIOS = GEARS.map(g => g.r); WHEEL = B.wheel;
@@ -675,7 +692,7 @@ $('btnCopy').onclick = async () => {
 };
 $('btnClear').onclick = () => {
   if (!confirm('Clear the recorded ride?')) return;
-  S.samples = []; S.elapsed = 0; S.dist = 0; S.energy = 0; S.running = false;
+  S.samples = []; S.elapsed = 0; S.dist = 0; S.energy = 0; S.running = false; aggReset();
   S.savedCount = 0; updateRunUi();
   try { localStorage.removeItem('polku_samples'); } catch {}
   render();
@@ -685,7 +702,7 @@ try { const old = JSON.parse(localStorage.getItem('polku_samples') || '[]');
   if (last && Date.now() - last < 15 * 60 * 1000) {
     S.samples = old; const l = old[old.length - 1];
     S.dist = +(l.dm ?? l.d) || 0; S.elapsed = +l.el || old.length;           // continue where the ride stopped
-    S.energy = old.reduce((e, r) => e + (+r.p || 0), 0);
+    S.energy = old.reduce((e, r) => e + (+r.p || 0), 0); aggReset();
     log(`Restored ${old.length} rows from an interrupted ride (${(S.dist / 1000).toFixed(2)} km)`); setTimeout(updateRunUi, 0); }
   else localStorage.removeItem('polku_samples'); } catch {}
 document.addEventListener('keydown', e => {
@@ -1170,7 +1187,34 @@ async function connectClick() {
     $('dotClick').classList.add('ok');
   } catch (e) { log(`Click error (${step}): ${errText(e)}`); setStatus('Click: ' + errText(e)); }
 }
-$('btnClick').onclick = connectClick;
+$('btnClick').onclick = () => { if ($('dotClick').classList.contains('ok')) btDisconnect('click', 'tapped'); else connectClick(); };
+
+// ---------- Releasing Bluetooth: tap a connected device, idle 5 min, or leave the app ----------
+// Otherwise the iPad keeps the Hub and the Click, and Zwift (or the other iPad) cannot control them.
+function btDisconnect(which, why) {
+  const dev = { trainer, hr: hrDevice, click }[which];
+  try { if (dev && dev.gatt && dev.gatt.connected) dev.gatt.disconnect(); } catch {}
+  if (which === 'trainer') { S.connected = false; cpChar = null; cpBusy = false; updateDots(); }
+  if (which === 'hr') $('dotHr').classList.remove('ok');
+  if (which === 'click') $('dotClick').classList.remove('ok');
+  log(`Bluetooth: ${which} released (${why})`);
+}
+function btAnyConnected() { return S.connected || $('dotHr').classList.contains('ok') || $('dotClick').classList.contains('ok'); }
+function btReleaseAll(why) {
+  if (!btAnyConnected()) return;
+  for (const w of ['trainer', 'click', 'hr']) btDisconnect(w, why);
+  setStatus(`Bluetooth released (${why}) – tap Trainer / HR / Click to reconnect`);
+}
+const BT_IDLE_MS = 5 * 60 * 1000;
+let btActiveAt = performance.now();
+setInterval(() => {
+  if (S.running || S.power > 0 || S.cad > 0) { btActiveAt = performance.now(); return; }
+  if (performance.now() - btActiveAt > BT_IDLE_MS) { btReleaseAll('idle 5 min'); btActiveAt = performance.now(); }
+}, 5000);
+// Leaving Bluefy (app switch, home screen, screen off) while not recording releases everything at once.
+const btLeave = () => { if (!S.running) btReleaseAll('app left'); };
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') btLeave(); });
+window.addEventListener('pagehide', btLeave);
 
 // ---------- Grade colours (Zwift Climb Portal: ≤1 blue, 1–4 yellow, 4–8 orange, >8 red) ----------
 function gradeColor(g) {
@@ -1409,6 +1453,31 @@ async function saveRideToHistory(via) {
   catch (e) { log('History: ' + errText(e)); }
 }
 
+// ---------- ride analysis for the Strava description ----------
+// Compares this ride with earlier RÄÄKKI rides and outdoor rides on the same route, at the same distance
+// (time at every 50 m), so a partial ride is compared with the others' split at that point.
+const fmtGap = s => { const a = Math.abs(Math.round(s)); return `${Math.floor(a / 60)}:${String(a % 60).padStart(2, '0')}`; };
+const fmtDay = d => new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+async function rideAnalysis() {
+  if (!S.route || S.samples.length < 60) return '';
+  const me = rideTrack(S.samples, S.route.len), k = me.length - 1;
+  if (k < 20) return '';                                             // under 1 km on the route
+  const myT = me[k], full = k >= Math.floor(S.route.len / GHOST_STEP) * 0.98, myId = S.samples[0].t;
+  const rr = (await ridesAll()).filter(r => r.route === S.route.name && r.id !== myId && r.t.length - 1 >= k).map(r => r.t[k]);
+  const out = (await ghostsLoad(S.route.name)).filter(g => g.source !== 'raakki' && g.t.length - 1 >= k).map(g => g.t[k]);
+  const dist = full ? `${(S.route.len / 1000).toFixed(1)} km` : `first ${(k * GHOST_STEP / 1000).toFixed(1)} km`;
+  const what = `${S.route.name}, ${dist} in ${fmtTime(myT)}`;
+  const parts = [];
+  if (rr.length) { const rank = rr.filter(t => t < myT).length + 1;
+    parts.push(`${rank === 1 ? 'best' : ordinal(rank) + ' best'} of ${rr.length + 1} RÄÄKKI rides`); }
+  if (out.length) { const f = out.filter(t => t > myT).length;
+    parts.push(f === out.length ? `faster than all ${out.length} outdoor rides` : f === 0 ? `slower than all ${out.length} outdoor rides`
+      : `faster than ${f} of ${out.length} outdoor rides`); }
+  if (!rr.length) return `First RÄÄKKI ride on ${S.route.name}: ${dist} in ${fmtTime(myT)}` + (parts.length ? ` – ${parts.join(' and ')}.` : '.');
+  return `${what} – ${parts.join(' and ')}.`;
+}
+const ordinal = n => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+
 // ---------- choosing the ghost ----------
 S.ghost = null;
 async function pickGhost() {
@@ -1540,7 +1609,9 @@ $('btnStrava').onclick = async () => {
     fd.append('file', new Blob([bytes], { type: 'application/octet-stream' }), 'raakki.fit');
     fd.append('data_type', 'fit');
     fd.append('name', rideName());
-    fd.append('description', `Ridden with RÄÄKKI ${VERSION}, a trainer app by Martti Vilminko · Virtual ${B.name} · Total mass ${S.mass.toFixed(1)} kg`);
+    const analysis = await rideAnalysis().catch(e => { log('Analysis: ' + errText(e)); return ''; });
+    fd.append('description', `Recorded on RÄÄKKI ${VERSION}, a trainer app by Martti Vilminko · Virtual bike: ${B.name} · Rider + bike today: ${S.mass.toFixed(1)} kg`
+      + (analysis ? '\n\n' + analysis : ''));
     fd.append('sport_type', 'VirtualRide');
     fd.append('external_id', 'raakki-' + S.samples[0].t);
     let r = await fetch('https://www.strava.com/api/v3/uploads', { method: 'POST', headers: { Authorization: 'Bearer ' + token }, body: fd });
@@ -1585,7 +1656,7 @@ async function rideSnapshot() {
   let asc = 0; for (let i = 1; i < S.samples.length; i++) { const a = +S.samples[i].alt, b = +S.samples[i - 1].alt; if (a > b) asc += a - b; }
   const hrs = S.samples.map(r => +r.hr).filter(v => v > 0), hrAvg = hrs.length ? Math.round(hrs.reduce((a, b) => a + b, 0) / hrs.length) : null;
   const vAvg = S.elapsed > 0 ? S.dist / S.elapsed * 3.6 : 0;
-  const stats = [['Time', fmtTime(S.elapsed), ''], ['Distance', (S.dist / 1000).toFixed(1), 'km'], ['Avg power', $('vAvg').textContent, 'W'],
+  const stats = [['Time', fmtTime(S.elapsed), ''], ['Distance', (S.dist / 1000).toFixed(1), 'km'], ['Avg power', avgPower() ?? '–', 'W'],
     ['Avg speed', vAvg.toFixed(1), 'km/h'], ['Ascent', S.samples.length ? Math.round(asc) : '–', 'm'], ['Avg HR', hrAvg ?? '–', 'bpm']];
   const sw = (W - 80 - 5 * 16) / 6;
   stats.forEach(([k, v, u], i) => {
