@@ -23,6 +23,14 @@
   button.on { border-color:var(--ok); color:var(--ok); }
   .dot { width:9px; height:9px; border-radius:50%; background:var(--bad); display:inline-block; margin-right:6px; }
   .dot.ok { background:var(--ok); }
+  .finishCard { position:fixed; inset:0; z-index:80; background:rgba(0,0,0,.8); display:none; align-items:center; justify-content:center; }
+  .finishCard.show { display:flex; }
+  .fcBox { width:min(92vw,1100px); display:flex; flex-direction:column; gap:14px; }
+  .fcBox img { width:100%; border-radius:14px; box-shadow:0 10px 40px rgba(0,0,0,.6); }
+  .fcBtns { display:flex; gap:12px; justify-content:center; }
+  .fcBtns button { font-size:20px; padding:14px 28px; }
+  .fcBtns .primary { background:var(--acc,#f0b33c); color:#111; border-color:transparent; font-weight:700; }
+  .dot.ok.low { background:var(--warn, #f0b33c); }
   .grid { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; align-content:start; }
   .tile { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:8px 14px; }
   .tile .k { font-size:12px; color:var(--dim); text-transform:uppercase; letter-spacing:.08em; }
@@ -162,9 +170,9 @@
 <div class="routebar">
   <label>Route <select id="selRoute"><option value="">No route (manual)</option></select></label>
   <label><input type="checkbox" id="chkLoop"> Loop route</label>
-  <button id="btnAddFit">Add route (FIT / GPX / pack)</button>
+  <button id="btnAddFit">Import files</button>
   <button id="btnDelRoute">Delete route</button>
-  <input type="file" id="inFit" style="display:none">
+  <input type="file" id="inFit" multiple style="display:none">
   <span id="routeInfo"></span>
 </div>
 <div class="route" id="routePanel" style="display:none">
@@ -176,6 +184,8 @@
 
 
 
+<div id="finishCard" class="finishCard"><div class="fcBox"><img id="finishImg" alt="Finish card">
+  <div class="fcBtns"><button id="btnFinishSave" class="primary">Save photo</button><button id="btnFinishClose">Close</button></div></div></div>
 <div id="lightbox" class="lightbox"><img id="lbImg" alt=""><div id="lbCap" class="photoCap"></div></div>
 <div id="menuBack" class="menuBack"></div>
 <div id="menu" class="menu">
@@ -211,13 +221,13 @@
   <label>Ghost <select id="selGhost"><option value="off">No ghost</option><option value="best">Best of all time</option><option value="30d">Best of last 30 days</option></select></label>
   <label>Rides <select id="selGhostSrc"><option value="raakki">RÄÄKKI rides only</option><option value="all">All, incl. outdoor rides</option></select></label>
   <span id="ghostInfo"></span>
-  <button id="btnHistExport">Back up history</button>
 </div>
-<h3>Photos</h3>
+<h3>Libraries and backup</h3>
 <div class="settings">
-  <span id="libInfo"></span>
-  <span style="color:var(--dim);font-size:13px">Import library parts with "Add route".</span>
+  <span id="libInfo"></span><span id="outInfo"></span>
+  <span style="color:var(--dim);font-size:13px">Import with "Import files".</span>
   <button id="btnLibClear">Clear photo library</button>
+  <button id="btnHistExport">Full backup</button><span id="backupInfo"></span>
 </div>
 <h3 id="saveSection">Save</h3>
 <div class="settings">
@@ -235,6 +245,7 @@
   <label>Client ID <input id="inStravaId" style="width:90px"></label>
   <label>Secret <input id="inStravaSecret" type="password" style="width:160px" autocomplete="off"></label>
   <button id="btnStravaLogin">Log in to Strava</button>
+  <button id="btnSync">Sync Strava</button><span id="syncInfo"></span>
   <button id="btnStravaLogout">Log out</button>
 </div>
 <h3>Log</h3>
@@ -247,7 +258,7 @@
 
 <script>
 'use strict';
-const VERSION = 'v0.35';
+const VERSION = 'v0.36';
 document.getElementById('ver').textContent = VERSION;
 document.title = 'RÄÄKKI ' + VERSION;
 // ---------- UUIDs (Bluetooth SIG) ----------
@@ -449,19 +460,26 @@ function vsimParams() {
   const gradeT = Math.max(-15, Math.min(20, ((q * A + extraF) / (M_T * P.g) - P.crr) * 100));
   return { gradeT: Math.round(gradeT * 100) / 100, cw: Math.round(cw * 100) / 100, q, A, B };
 }
+// Calibration: k scales the air-drag term sent to the trainer. It adapts where air drag dominates the
+// model power (grade -2 … +2 %, air share at least 50 %), slowly, and at most ±0.15 within one ride.
+const K_RIDE_MAX = 0.15;
 function adaptK() {
   const now = performance.now();
   if (Math.abs(S.cad - S.cadEma) > 4) S.steadySince = now;          // cadence not steady
   if (S.demo) return;                                                 // demo power does not come from the trainer
-  if (S.mode !== 'vsim' || S.cadEma < 60 || S.power < 60 || Math.abs(S.grade) > 0.5) return;
+  if (S.mode !== 'vsim' || S.cadEma < 60 || S.power < 60 || S.grade < -2 || S.grade > 2) return;
   if (now - S.shiftedAt < 10000 || now - S.gradeChangedAt < 10000 || now - S.steadySince < 5000) return;
   const vReal = S.cadEma / 60 * realRatio() * TRAINER_WHEEL;
   const { q, A, B } = vsimParams();
-  const pred = (q * A + q ** 3 * B * vReal * vReal) * vReal;  // power the model asks for
-  if (pred < 30) return;
-  S.k = Math.max(0.8, Math.min(2.5, S.k * (1 + 0.003 * (pred / S.power - 1))));
+  const air = q ** 3 * B * vReal ** 3, pred = q * A * vReal + air;   // power the model asks for, and its air part
+  if (pred < 30 || air / pred < 0.5) return;
+  const k0 = S.k0 ?? S.k;
+  S.k = Math.max(0.8, Math.min(2.5, k0 + K_RIDE_MAX, Math.max(k0 - K_RIDE_MAX, S.k * (1 + 0.003 * (pred / S.power - 1)))));
   if (Math.random() < 0.05) try { localStorage.setItem('polku_k', S.k.toFixed(3)); } catch {}
 }
+// how much of the model's power the trainer actually delivers (this ride), shown in the menu
+S.trk = { p: 0, t: 0 };
+function trackRatio() { return S.trk.t > 0 ? S.trk.p / S.trk.t : null; }
 
 async function pushTarget(force = false) {
   if (S.demo || !S.connected) return;
@@ -535,6 +553,7 @@ function tick() {
         lat: pos ? pos.lat.toFixed(6) : '', lon: pos ? pos.lon.toFixed(6) : '', alt: pos ? pos.alt.toFixed(1) : '', dm: S.dist.toFixed(1),
         bike: S.bike, gearTxt: `${GEARS[S.gear].ring}x${GEARS[S.gear].cog}` });
       aggAdd(S.samples[S.samples.length - 1]);
+      if (S.samples.length === 1) rideStartLog();
       if (S.samples.length % 10 === 0) try { localStorage.setItem('polku_samples', JSON.stringify(S.samples)); } catch {}
     }
   }
@@ -548,8 +567,19 @@ function tick() {
 // ---------- Render ----------
 // running averages (Strava style: cadence and heart rate without zeros)
 S.agg = { c: 0, cn: 0, hr: 0, hn: 0 };
-function aggAdd(r) { const c = +r.c, h = +r.hr; if (c > 0) { S.agg.c += c; S.agg.cn++; } if (h > 0) { S.agg.hr += h; S.agg.hn++; } }
-function aggReset() { S.agg = { c: 0, cn: 0, hr: 0, hn: 0 }; for (const r of S.samples) aggAdd(r); }
+function aggAdd(r) { const c = +r.c, h = +r.hr; if (c > 0) { S.agg.c += c; S.agg.cn++; } if (h > 0) { S.agg.hr += h; S.agg.hn++; }
+  if (!r.demo && +r.tgt > 50 && c > 60) { S.trk.p += +r.p; S.trk.t += +r.tgt; } }
+function aggReset() { S.agg = { c: 0, cn: 0, hr: 0, hn: 0 }; S.trk = { p: 0, t: 0 }; for (const r of S.samples) aggAdd(r);
+  S.k0 = S.samples.length && +S.samples[0].k ? +S.samples[0].k : null; }
+function rideStartLog() {
+  S.k0 = S.k;
+  log(`Ride start: k ${S.k.toFixed(3)}, mass ${S.mass.toFixed(1)} kg, ${BIKES[S.bike].short}` + (clickBatt !== null ? `, Click battery ${clickBatt} %` : ''));
+}
+function rideEndLog() {
+  const r = trackRatio();
+  log(`Ride end: k ${(S.k0 ?? S.k).toFixed(3)} → ${S.k.toFixed(3)}` + (r ? `, trainer delivered ${Math.round(r * 100)} % of model` : '')
+    + (clickBatt !== null ? `, Click battery ${clickBatt} %` : ''));
+}
 const avgPower = () => S.elapsed > 0 ? Math.round(S.energy / S.elapsed) : null;
 const avgHr = () => S.agg.hn ? Math.round(S.agg.hr / S.agg.hn) : null;
 const fmtTime = s => { s = Math.floor(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
@@ -687,7 +717,7 @@ $('btnFit').onclick = async () => {
     const bytes = buildFit(S.samples.map(s => ({ ...s, d: s.dm ?? s.d })));
     const name = 'Raakki_' + (S.route ? S.route.name.replace(/\W+/g, '_') + '_' : '') + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.fit';
     if (await shareFile(new File([bytes], name, { type: 'application/octet-stream' }))) {
-      setStatus('FIT saved: ' + name); S.savedCount = S.samples.length; updateRunUi(); saveRideToHistory('fit'); }
+      rideEndLog(); setStatus('FIT saved: ' + name); S.savedCount = S.samples.length; updateRunUi(); saveRideToHistory('fit'); }
   } catch (e) { log('FIT: ' + errText(e)); setStatus('Saving FIT failed'); }
 };
 $('btnSave').onclick = async () => {
@@ -870,25 +900,31 @@ $('cvMap').onclick = () => { S.mapZoom = !S.mapZoom; lastDraw = 0; drawRoute(); 
 try { S.loop = localStorage.getItem('polku_loop') === '1'; $('chkLoop').checked = S.loop; } catch {}
 $('chkLoop').onchange = e => { S.loop = e.target.checked; S.lap = 0; try { localStorage.setItem('polku_loop', S.loop ? '1' : '0'); } catch {} updateRouteGrade(); lastDraw = 0; render(); };
 $('btnAddFit').onclick = () => $('inFit').click();
+// Import files: routes (FIT/GPX), route packs, ghost packs, photo library parts, outdoor ride library, backups.
+// Several files can be picked at once (e.g. all files of the RÄÄKKI/Kirjastot folder).
 $('inFit').onchange = async e => {
-  const file = e.target.files[0]; e.target.value = '';
-  if (!file) return;
-  try {
-    const buf = await file.arrayBuffer();
-    const head = new TextDecoder().decode(buf.slice(0, 200)).replace(/^\uFEFF/, '').trimStart();
-    if (head[0] === '{') { await importPack(new TextDecoder().decode(buf), file.name.replace(/\.json$/i, '')); return; }
-    let pts, defName = file.name.replace(/\.(fit|gpx)$/i, '').replace(/_/g, ' ');
-    if (head[0] === '<') { const g = parseGpx(new TextDecoder().decode(buf)); pts = g.pts; if (g.name) defName = g.name; }
-    else pts = parseFit(buf);
-    let name = (prompt('Route name', defName) || '').trim();
-    if (!name) return;
-    const route = buildRoute(name, pts), list = loadRoutes().filter(r => r.name !== name);
-    list.push(route);
-    if (!saveRoutes(list)) return;
-    fillRouteSelect(name); selectRoute(name);
-    log(`Route "${name}": ${(route.len / 1000).toFixed(1)} km, ascent ${route.asc} m, ${pts.length} GPS points`);
-  } catch (err) { alert('Reading the route failed: ' + errText(err)); log('Route: ' + errText(err)); }
+  const files = [...e.target.files]; e.target.value = '';
+  for (const file of files) {
+    try { await importFile(file, files.length === 1); }
+    catch (err) { alert(`Importing ${file.name} failed: ` + errText(err)); log('Import: ' + file.name + ': ' + errText(err)); }
+  }
+  if (files.length > 1) setStatus(`${files.length} files imported`);
 };
+async function importFile(file, ask) {
+  const buf = await file.arrayBuffer();
+  const head = new TextDecoder().decode(buf.slice(0, 200)).replace(/^\uFEFF/, '').trimStart();
+  if (head[0] === '{') { setStatus(`Importing ${file.name}…`); await importPack(new TextDecoder().decode(buf), file.name.replace(/\.json$/i, ''), ask); return; }
+  let pts, defName = file.name.replace(/\.(fit|gpx)$/i, '').replace(/_/g, ' ');
+  if (head[0] === '<') { const g = parseGpx(new TextDecoder().decode(buf)); pts = g.pts; if (g.name) defName = g.name; }
+  else pts = parseFit(buf);
+  const name = ask ? (prompt('Route name', defName) || '').trim() : defName.trim();
+  if (!name) return;
+  const route = buildRoute(name, pts), list = loadRoutes().filter(r => r.name !== name);
+  list.push(route);
+  if (!saveRoutes(list)) return;
+  fillRouteSelect(name); if (ask) selectRoute(name);
+  log(`Route "${name}": ${(route.len / 1000).toFixed(1)} km, ascent ${route.asc} m, ${pts.length} GPS points`);
+}
 $('btnDelRoute').onclick = () => {
   if (!S.route || !confirm(`Delete route "${S.route.name}"?`)) return;
   photosDelete(S.route.name);
@@ -904,11 +940,12 @@ const interp = (arr, x) => { const i = Math.floor(x), t = x - i; return i + 1 < 
 function updateRouteGrade() {
   if (!S.route) return;
   const lap = Math.floor(S.dist / S.route.len) + 1;
-  if (S.loop && lap !== S.lap) { if (S.lap) { log(`Lap ${lap} starts`); setStatus(`Lap ${lap}`); } S.lap = lap; }
+  if (S.loop && lap !== S.lap) { if (S.lap) { log(`Lap ${lap} starts`); setStatus(`Lap ${lap}`);
+    if (lap === 2 && S.samples.length > 60) setTimeout(() => showFinishCard(), 1500); } S.lap = lap; }
   const done = !S.loop && S.dist >= S.route.len;
   const g = done ? 0 : Math.round(interp(S.route.grade, routeIndex()) * 10) / 10;
   if (g !== S.grade) { S.grade = g; S.gradeChangedAt = performance.now(); }
-  if (done && !S.routeDone) { S.routeDone = true; setStatus('Route completed! 🎉'); }
+  if (done && !S.routeDone) { S.routeDone = true; setStatus('Route completed! 🎉'); if (S.samples.length > 60) setTimeout(showFinishCard, 1500); }
   if (!done) S.routeDone = false;
   checkPhotos();
 }
@@ -1155,11 +1192,20 @@ function onClickData(name, dv) {
     if (plus && !clickState.plus && now - clickUpAt.plus >= 80) shift(+1);
     if (minus && !clickState.minus && now - clickUpAt.minus >= 80) shift(-1);
     clickState = { plus, minus };
-    log(`Click ${name}: ${hex(dv)} → plus=${plus ? 'down' : 'up'} minus=${minus ? 'down' : 'up'}`);
     return;
   }
-  if (type === 0x19) { const m = pbDecode(b.subarray(1)); log(`Click battery: ${m[2] ?? '?'} %`); return; }
+  if (type === 0x19) { const m = pbDecode(b.subarray(1)); if (m[2] !== undefined) clickBattery(m[2]); return; }
   if (clickRawLeft-- > 0) log(`Click ${name}: ${hex(dv)}`);
+}
+// Click battery (CR2032): logged when connecting and at the start and end of a ride; warning at 40 %
+const CLICK_LOW = 40;
+let clickBatt = null, clickWarned = false;
+function clickBattery(pct, connecting = false) {
+  const first = clickBatt === null; clickBatt = pct;
+  $('dotClick').classList.toggle('low', pct <= CLICK_LOW);
+  $('btnClick').title = `Click battery ${pct} %`;
+  if (connecting || first) log(`Click battery: ${pct} %`);
+  if (pct <= CLICK_LOW && !clickWarned) { clickWarned = true; setStatus(`Click battery low (${pct} %) – replace the CR2032 soon`); }
 }
 async function connectClick() {
   if (!navigator.bluetooth) return;
@@ -1189,7 +1235,7 @@ async function connectClick() {
     }
     try {
       const bat = await (await server.getPrimaryService(0x180F)).getCharacteristic(0x2A19);
-      log('Click battery: ' + (await bat.readValue()).getUint8(0) + ' %');
+      clickBattery((await bat.readValue()).getUint8(0), true);
     } catch {}
     step = 'RideOn';
     const rx = await svc.getCharacteristic(ZW_RX);
@@ -1279,9 +1325,9 @@ try { const k = +localStorage.getItem('polku_k'); if (k >= 0.8 && k <= 2.5) S.k 
 // Routes stay in localStorage; photos (megabytes) go to IndexedDB, one record per route.
 function photoDb() {
   return new Promise((res, rej) => {
-    const r = indexedDB.open('raakki_photos', 3);
-    r.onupgradeneeded = () => { const db = r.result;                     // v1: route photos; v2: ride history, ghosts; v3: photo library
-      for (const s of ['routes', 'rides', 'ghosts', 'libidx', 'libimg']) if (!db.objectStoreNames.contains(s)) db.createObjectStore(s, { keyPath: 'id' }); };
+    const r = indexedDB.open('raakki_photos', 4);
+    r.onupgradeneeded = () => { const db = r.result;                     // v1: route photos; v2: ride history, ghosts; v3: photo library; v4: outdoor ride library + matched-ghost cache
+      for (const s of ['routes', 'rides', 'ghosts', 'libidx', 'libimg', 'outdoor', 'ghostcache']) if (!db.objectStoreNames.contains(s)) db.createObjectStore(s, { keyPath: 'id' }); };
     r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
   });
 }
@@ -1400,15 +1446,17 @@ $('btnLibClear').onclick = async () => {
   await dbStore('libidx', 'readwrite', st => st.clear()); await dbStore('libimg', 'readwrite', st => st.clear());
   showLibInfo(); loadRoutePhotos(); log('Photo library cleared');
 };
-showLibInfo();
+showLibInfo(); setTimeout(showOutdoorInfo, 0);
 
-async function importPack(text, fileName) {
+async function importPack(text, fileName, ask = true) {
   const pack = JSON.parse(text);
+  if (pack.format === 'raakki-varmuuskopio') return restoreBackup(pack);
   if (pack.format === 'raakki-haamut') return importGhostPack(pack);
   if (pack.format === 'raakki-historia') return importHistory(pack);
   if (pack.format === 'raakki-kuvakirjasto') return importLibrary(pack);
+  if (pack.format === 'raakki-ulkoajot') return importOutdoor(pack);
   if (pack.format !== 'raakki-reitti' || !pack.route || !Array.isArray(pack.route.lat)) throw new Error('Unknown route pack');
-  const name = (prompt('Route name', pack.route.name || fileName) || '').trim();
+  const name = (ask ? (prompt('Route name', pack.route.name || fileName) || '') : (pack.route.name || fileName)).trim();
   if (!name) return;
   const route = { ...pack.route, name };
   const photos = (pack.photos || []).filter(p => typeof p.src === 'string' && p.src.startsWith('data:image/') && isFinite(p.d))
@@ -1443,6 +1491,80 @@ function dbStore(store, mode, fn) {
 const ridesAll = () => dbStore('rides', 'readonly', st => st.getAll()).catch(() => []);
 const ridePut = r => dbStore('rides', 'readwrite', st => st.put(r));
 const ghostsLoad = name => dbStore('ghosts', 'readonly', st => st.get(name)).then(r => (r && r.list) || []).catch(() => []);
+// ghost packs for this route + every outdoor ride from the outdoor library that rode the whole route
+async function ghostsFor(route) {
+  const pack = await ghostsLoad(route.name);
+  const lib = await outdoorGhosts(route).catch(e => { log('Outdoor rides: ' + errText(e)); return []; });
+  const days = new Set(pack.map(g => g.date));
+  return pack.concat(lib.filter(g => !days.has(g.date)));
+}
+
+// ================= Outdoor ride library: all outdoor rides, matched to any route as ghosts =================
+// Pack: {format:"raakki-ulkoajot", version:1, step:25, rides:[{id, date, name, gear, bike, km, pts:[lat·1e5, lon·1e5, moving s, …]}]}
+async function importOutdoor(pack) {
+  const rides = (pack.rides || []).filter(r => r.id && Array.isArray(r.pts) && r.pts.length >= 30);
+  await dbStore('outdoor', 'readwrite', st => { for (const r of rides) st.put({ ...r, id: String(r.id) }); });
+  await dbStore('ghostcache', 'readwrite', st => st.clear());
+  const n = (await dbStore('outdoor', 'readonly', st => st.count())) || 0;
+  setStatus(`Outdoor rides: ${rides.length} imported (library ${n})`); showOutdoorInfo(); pickGhost();
+}
+async function showOutdoorInfo() {
+  const n = (await dbStore('outdoor', 'readonly', st => st.count()).catch(() => 0)) || 0;
+  if ($('outInfo')) $('outInfo').textContent = n ? `Outdoor ride library: ${n} rides` : 'Outdoor ride library: empty';
+}
+const OUT_NEAR = 60, OUT_SHORTCUT = 300, OUT_SHORTCUT_MAX = 0.08;
+async function outdoorGhosts(route) {
+  const n = (await dbStore('outdoor', 'readonly', st => st.count()).catch(() => 0)) || 0;
+  if (!n) return [];
+  const key = route.name, c = await dbStore('ghostcache', 'readonly', st => st.get(key)).catch(() => null);
+  if (c && c.n === n && Math.abs(c.len - route.len) < 1) return c.list;
+  setStatus(`Matching ${n} outdoor rides to ${route.name}…`);
+  const rides = await dbStore('outdoor', 'readonly', st => st.getAll());
+  const t0 = performance.now(), list = matchOutdoor(route, rides);
+  await dbStore('ghostcache', 'readwrite', st => st.put({ id: key, n, len: route.len, list }));
+  log(`Outdoor rides: ${list.length} of ${n} rode the whole route ${route.name} (${Math.round(performance.now() - t0)} ms)`);
+  setStatus(`${list.length} outdoor rides on ${route.name}`);
+  return list;
+}
+function matchOutdoor(route, rides) {
+  const N = route.lat.length, cl = Math.cos(route.lat[0] * Math.PI / 180), step = route.step;
+  const RX = new Float64Array(N), RY = new Float64Array(N);
+  for (let i = 0; i < N; i++) { RX[i] = route.lon[i] * cl * 111320; RY[i] = route.lat[i] * 110540; }
+  const near = (x, y, i) => Math.hypot(RX[i] - x, RY[i] - y);
+  const out = [], per = Math.round(GHOST_STEP / step), last = Math.floor((N - 1) / per);
+  for (const r of rides) {
+    const P = r.pts, m = P.length / 3, X = new Float64Array(m), Y = new Float64Array(m);
+    let s = false, e = false;
+    for (let j = 0; j < m; j++) { X[j] = P[3 * j + 1] / 1e5 * cl * 111320; Y[j] = P[3 * j] / 1e5 * 110540;
+      if (!s && near(X[j], Y[j], 0) < OUT_NEAR) s = true; if (!e && near(X[j], Y[j], N - 1) < OUT_NEAR) e = true; }
+    if (!s || !e) continue;                                  // must pass both the start and the end of the route
+    // walk forward along the route; first time each route point is reached (moving time from the route start)
+    let idx = -1, tStart = 0, off = 0; const T = new Float64Array(N).fill(-1);
+    for (let j = 0; j < m; j++) {
+      const t = P[3 * j + 2];
+      if (idx < 0) { if (near(X[j], Y[j], 0) < OUT_NEAR) { idx = 0; tStart = t; T[0] = 0; } continue; }
+      let bj = -1, bd = 1e9;
+      const look = (a, b) => { for (let i = Math.max(0, a), hi = Math.min(N, b); i < hi; i++) { const d = near(X[j], Y[j], i); if (d < bd) { bd = d; bj = i; } } };
+      look(idx - 5, idx + 40); if (bd >= OUT_NEAR && bd < 2500) look(idx - 20, idx + 400);   // usually the next few route points
+      if (bd < OUT_NEAR && bj >= idx) { for (let i = idx + 1; i <= bj; i++) T[i] = t - tStart; idx = bj; }
+      else if (bd >= OUT_NEAR * 1.5) off += Math.hypot(X[j] - X[j - 1], Y[j] - Y[j - 1]);   // riding away from the route
+      if (idx >= N - 1) break;
+    }
+    if (idx < (N - 1) * 0.98 || off > route.len * OUT_SHORTCUT_MAX) continue;   // incomplete, or detours off the route
+    // 50 m checkpoints; skipped stretches (shortcuts) get the ride's average speed
+    const t = []; for (let k = 0; k <= last; k++) t.push(T[Math.min(N - 1, k * per)] >= 0 ? T[Math.min(N - 1, k * per)] : (t[k - 1] ?? 0));
+    const v = (last * GHOST_STEP) / Math.max(1, t[last]);
+    let shift = 0, skipped = 0; const res = [t[0]];
+    for (let k = 1; k <= last; ) {
+      let j = k; while (j <= last && t[j] - t[j - 1] < 2) j++;
+      if ((j - k) * GHOST_STEP >= OUT_SHORTCUT) { for (let q = k; q < j; q++) { shift += GHOST_STEP / v; res.push(Math.round(t[q] + shift)); } skipped += (j - k) * GHOST_STEP; k = j; }
+      else { res.push(Math.round(t[k] + shift)); k++; }
+    }
+    if (skipped > route.len * OUT_SHORTCUT_MAX) continue;
+    out.push({ date: r.date, name: r.name, bike: r.bike, source: 'ulko', t: res, ...(skipped ? { note: `${skipped} m shortcut – estimated` } : {}) });
+  }
+  return out;
+}
 const ghostsSave = (name, list) => dbStore('ghosts', 'readwrite', st => st.put({ id: name, list }));
 
 // Build the 50 m time track from this ride's samples (first lap only)
@@ -1472,23 +1594,27 @@ async function saveRideToHistory(via) {
 // (time at every 50 m), so a partial ride is compared with the others' split at that point.
 const fmtGap = s => { const a = Math.abs(Math.round(s)); return `${Math.floor(a / 60)}:${String(a % 60).padStart(2, '0')}`; };
 const fmtDay = d => new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-async function rideAnalysis() {
-  if (!S.route || S.samples.length < 60) return '';
+async function rideRank() {
+  if (!S.route || S.samples.length < 60) return null;
   const me = rideTrack(S.samples, S.route.len), k = me.length - 1;
-  if (k < 20) return '';                                             // under 1 km on the route
+  if (k < 20) return null;                                           // under 1 km on the route
   const myT = me[k], full = k >= Math.floor(S.route.len / GHOST_STEP) * 0.98, myId = S.samples[0].t;
   const rr = (await ridesAll()).filter(r => r.route === S.route.name && r.id !== myId && r.t.length - 1 >= k).map(r => r.t[k]);
-  const out = (await ghostsLoad(S.route.name)).filter(g => g.source !== 'raakki' && g.t.length - 1 >= k).map(g => g.t[k]);
+  const out = (await ghostsFor(S.route)).filter(g => g.source !== 'raakki' && g.t.length - 1 >= k).map(g => g.t[k]);
   const dist = full ? `${(S.route.len / 1000).toFixed(1)} km` : `first ${(k * GHOST_STEP / 1000).toFixed(1)} km`;
-  const what = `${S.route.name}, ${dist} in ${fmtTime(myT)}`;
   const parts = [];
   if (rr.length) { const rank = rr.filter(t => t < myT).length + 1;
     parts.push(`${rank === 1 ? 'best' : ordinal(rank) + ' best'} of ${rr.length + 1} RÄÄKKI rides`); }
   if (out.length) { const f = out.filter(t => t > myT).length;
     parts.push(f === out.length ? `faster than all ${out.length} outdoor rides` : f === 0 ? `slower than all ${out.length} outdoor rides`
       : `faster than ${f} of ${out.length} outdoor rides`); }
-  if (!rr.length) return `First RÄÄKKI ride on ${S.route.name}: ${dist} in ${fmtTime(myT)}` + (parts.length ? ` – ${parts.join(' and ')}.` : '.');
-  return `${what} – ${parts.join(' and ')}.`;
+  return { myT, full, dist, first: !rr.length, parts };
+}
+async function rideAnalysis() {
+  const r = await rideRank(); if (!r) return '';
+  const tail = r.parts.length ? ` – ${r.parts.join(' and ')}.` : '.';
+  return r.first ? `First RÄÄKKI ride on ${S.route.name}: ${r.dist} in ${fmtTime(r.myT)}${tail}`
+                 : `${S.route.name}, ${r.dist} in ${fmtTime(r.myT)}${tail}`;
 }
 const ordinal = n => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
 
@@ -1501,7 +1627,7 @@ async function pickGhost() {
   if (!S.route || mode === 'off') { renderGhostBadge(); return; }
   const n = Math.floor(S.route.len / GHOST_STEP) * 0.98;
   let cands = (await ridesAll()).filter(r => r.route === S.route.name && r.complete);
-  if (src === 'all') cands = cands.concat((await ghostsLoad(S.route.name)).filter(g => g.t.length - 1 >= n));
+  if (src === 'all') cands = cands.concat((await ghostsFor(S.route)).filter(g => g.t.length - 1 >= n));
   if (mode === '30d') { const lim = Date.now() - 30 * 864e5; cands = cands.filter(r => Date.parse(r.date) >= lim); }
   if (!cands.length) { $('ghostInfo').textContent = 'No suitable rides for this route'; renderGhostBadge(); return; }
   const total = r => r.t[Math.min(r.t.length - 1, Math.floor(S.route.len / GHOST_STEP))];
@@ -1544,13 +1670,51 @@ $('selGhost').onchange = pickGhost; $('selGhostSrc').onchange = pickGhost;
 try { const g = JSON.parse(localStorage.getItem('polku_ghost') || 'null'); if (g) { $('selGhost').value = g.mode; $('selGhostSrc').value = g.src; } } catch {}
 
 // ---------- history backup (export / import) ----------
+// Full backup: routes with their photos, ride history, ghost packs and settings – one file for the
+// RÄÄKKI/Varmuuskopiot folder. Libraries (photos, outdoor rides) are left out: their files are kept as such.
+// Strava login is never included.
+const BACKUP_KEYS = ['polku_k', 'polku_bike', 'polku_rider', 'polku_tv', 'polku_loop', 'polku_ghost', 'polku_clickway'];
 $('btnHistExport').onclick = async () => {
-  const rides = await ridesAll();
-  const ghosts = await dbStore('ghosts', 'readonly', st => st.getAll()).catch(() => []);
-  const blob = JSON.stringify({ format: 'raakki-historia', version: 1, exported: new Date().toISOString(), rides, ghosts });
-  shareFile(new File([blob], 'raakki_historia_' + new Date().toISOString().slice(0, 10) + '.json', { type: 'application/json' }));
-  log(`History: ${rides.length} rides exported`);
+  const all = st => st.getAll();
+  const settings = {}; for (const k of BACKUP_KEYS) { try { const v = localStorage.getItem(k); if (v !== null) settings[k] = v; } catch {} }
+  for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (/^polku_bike_/.test(k)) settings[k] = localStorage.getItem(k); }
+  const pack = { format: 'raakki-varmuuskopio', version: 1, app: VERSION, exported: new Date().toISOString(),
+    athlete: SV.get('athlete') || '', routes: loadRoutes(), routePhotos: await dbStore('routes', 'readonly', all).catch(() => []),
+    rides: await ridesAll(), ghosts: await dbStore('ghosts', 'readonly', all).catch(() => []), settings };
+  const who = (pack.athlete.split(' ')[0] || 'raakki').replace(/[^\wÄÖÅäöå-]/g, '');
+  const name = `raakki_backup_${who}_${new Date().toISOString().slice(0, 10)}.json`;
+  if (await shareFile(new File([JSON.stringify(pack)], name, { type: 'application/json' }))) {
+    try { localStorage.setItem('polku_lastbackup', new Date().toISOString()); } catch {}
+    log(`Backup: ${pack.routes.length} routes, ${pack.rides.length} rides`); showBackupInfo();
+  }
 };
+function showBackupInfo() {
+  let t = null; try { t = localStorage.getItem('polku_lastbackup'); } catch {}
+  const days = t ? Math.floor((Date.now() - Date.parse(t)) / 864e5) : null;
+  $('backupInfo').textContent = t ? `Last backup ${days === 0 ? 'today' : days + ' d ago'}` : 'No backup yet';
+  $('backupInfo').style.color = days === null || days > 14 ? 'var(--bad)' : 'var(--dim)';
+}
+showBackupInfo();
+async function restoreBackup(pack) {
+  const when = new Date(pack.exported).toLocaleDateString('en-GB');
+  if (!confirm(`Restore the backup of ${when}${pack.athlete ? ' (' + pack.athlete + ')' : ''}?\n` +
+    `${pack.routes.length} routes and ${pack.rides.length} rides are added; routes with the same name are replaced.`)) return;
+  const fresh = !(await ridesAll()).length;
+  const names = new Set(pack.routes.map(r => r.name));
+  saveRoutes(loadRoutes().filter(r => !names.has(r.name)).concat(pack.routes));
+  await dbStore('routes', 'readwrite', st => { for (const p of pack.routePhotos || []) st.put(p); });
+  await dbStore('rides', 'readwrite', st => { for (const r of pack.rides || []) st.put(r); });
+  await dbStore('ghosts', 'readwrite', st => { for (const g of pack.ghosts || []) st.put(g); });
+  // settings only onto a fresh iPad (or when this one has no rides yet); rider weight if the backup's is newer
+  const set = pack.settings || {};
+  for (const [k, v] of Object.entries(set)) {
+    if (k === 'polku_rider') { try { const a = JSON.parse(v), b = JSON.parse(localStorage.getItem(k) || 'null');
+      if (!b || (a.date || '') > (b.date || '')) localStorage.setItem(k, v); } catch {} continue; }
+    if (fresh) try { localStorage.setItem(k, v); } catch {}
+  }
+  log(`Backup restored: ${pack.routes.length} routes, ${pack.rides.length} rides${fresh ? ', settings' : ''}`);
+  setStatus('Backup restored – reloading…'); setTimeout(() => location.reload(), 1200);
+}
 async function importHistory(pack) {
   let n = 0;
   for (const r of pack.rides || []) { await ridePut(r); n++; }
@@ -1564,12 +1728,31 @@ async function importHistory(pack) {
 const SV = { get: k => { try { return JSON.parse(localStorage.getItem('raakki_strava') || '{}')[k]; } catch { return undefined; } },
   set(o) { let c = {}; try { c = JSON.parse(localStorage.getItem('raakki_strava') || '{}'); } catch {} Object.assign(c, o);
     try { localStorage.setItem('raakki_strava', JSON.stringify(c)); } catch {} } };
+// What's new, listed once in the Strava description of the first upload after an update (per iPad)
+const CHANGES = {
+  'v0.36': ['Ghosts from all outdoor rides on every route', 'Strava sync for new outdoor rides and photos',
+    'Ride snapshots with 5 layouts and the route location', 'Automatic finish card', 'Full backup and restore, multi-file import',
+    'Gentler trainer calibration on rolling terrain'],
+};
+const vnum = v => v.slice(1).split('.').map(Number).reduce((a, b) => a * 1000 + b, 0);
+function newFeatures() {
+  let seen = null; try { seen = localStorage.getItem('polku_announced'); } catch {}
+  seen = seen || 'v0.35';
+  const vs = Object.keys(CHANGES).filter(v => vnum(v) > vnum(seen) && vnum(v) <= vnum(VERSION)).sort((a, b) => vnum(a) - vnum(b));
+  if (!vs.length) return '';
+  return vs.map(v => `New in ${v}:\n` + CHANGES[v].map(c => '• ' + c).join('\n')).join('\n\n');
+}
 const rideName = () => `Rääkki - ${S.route ? S.route.name : 'Free ride'}`;
 function stravaUi() {
   const ok = !!SV.get('refresh');
   $('stravaState').textContent = ok ? `Logged in: ${SV.get('athlete') || 'Strava'}` : 'Not logged in';
   $('btnStravaLogin').textContent = ok ? 'Log in again' : 'Log in to Strava';
   $('btnStrava').disabled = !ok;
+  const canSync = ok && (SV.get('scope') || '').includes('activity:read_all');
+  $('btnSync').disabled = !canSync;
+  const ls = SV.get('lastSyncAt');
+  $('syncInfo').textContent = !ok ? '' : !canSync ? 'Log in again to allow syncing new rides and photos'
+    : ls ? `Synced ${new Date(ls).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : 'Not synced yet';
   $('inStravaId').value = SV.get('id') || '';
   $('inStravaSecret').placeholder = SV.get('secret') ? '•••••• (tallennettu)' : 'Client Secret';
 }
@@ -1584,7 +1767,7 @@ $('btnStravaLogin').onclick = () => {
   SV.set({ id, secret, state });
   location.href = 'https://www.strava.com/oauth/authorize?' + new URLSearchParams({ client_id: id,
     redirect_uri: location.origin + location.pathname, response_type: 'code', approval_prompt: 'auto',
-    scope: 'read,activity:write', state });
+    scope: 'read,activity:write,activity:read_all', state });
 };
 $('btnStravaLogout').onclick = () => { SV.set({ refresh: null, access: null, expires: 0, athlete: null }); stravaUi(); log('Strava: logged out'); };
 async function stravaToken(body) {
@@ -1605,12 +1788,95 @@ async function stravaAccess() {
   if (q.get('error')) { log('Strava: permission denied'); return; }
   if (q.get('state') !== SV.get('state')) { log('Strava: state mismatch, login rejected'); return; }
   if (!(q.get('scope') || '').includes('activity:write')) log('Strava: upload permission missing – log in again and allow it');
+  SV.set({ scope: q.get('scope') || '' });
   try { await stravaToken({ client_id: SV.get('id'), client_secret: SV.get('secret'), code: q.get('code'), grant_type: 'authorization_code' });
-    log('Strava: logged in'); setStatus('Strava connected'); }
+    log('Strava: logged in'); setStatus('Strava connected'); setTimeout(() => stravaSync(false), 1500); }
   catch (e) { log('Strava login: ' + errText(e) + (e instanceof TypeError ? ' – the browser blocked the request (CORS); a proxy is needed' : ''));
     setStatus('Strava login failed – see log'); }
   stravaUi();
 })();
+
+// ================= Strava sync: new outdoor rides (ghosts) and photos (photo library) =================
+// Runs once a day when RÄÄKKI opens (not during a ride) and from the Sync button. Only activities after the
+// last sync are asked for, so a new ride costs a few requests.
+const RIDE_TYPES = ['Ride', 'GravelRide', 'MountainBikeRide', 'EBikeRide'];
+async function svGet(path) {
+  const r = await fetch('https://www.strava.com/api/v3' + path, { headers: { Authorization: 'Bearer ' + await stravaAccess() } });
+  if (r.status === 429) throw new Error('Strava rate limit – try again in 15 min');
+  if (!r.ok) throw new Error(`HTTP ${r.status} ${path.split('?')[0]}`);
+  return r.json();
+}
+async function gearBike(id) {
+  if (!id) return '';
+  const g = SV.get('gear') || {};
+  if (!(id in g)) { try { const j = await svGet('/gear/' + id); g[id] = j.name || ''; } catch { g[id] = ''; } SV.set({ gear: g }); }
+  const n = g[id]; return /grizl|fuji/i.test(n) ? 'gravel' : /endurace|bianchi/i.test(n) ? 'road' : '';
+}
+async function photoData(url) {           // shrink to 800 px JPEG; if the photo server refuses (CORS), keep the URL
+  try {
+    const blob = await (await fetch(url)).blob(), bmp = await createImageBitmap(blob);
+    const s = Math.min(1, 800 / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas');
+    c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s); c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.6);
+  } catch { return url; }
+}
+let syncing = false;
+async function stravaSync(manual = true) {
+  if (syncing || S.running || !SV.get('refresh') || !(SV.get('scope') || '').includes('activity:read_all')) return;
+  syncing = true; $('btnSync').disabled = true;
+  try {
+    // start: last sync, or the newest outdoor ride already in the library, or 60 days back
+    let after = SV.get('lastSync') || 0;
+    if (!after) { const rides = await dbStore('outdoor', 'readonly', st => st.getAll()).catch(() => []);
+      const newest = rides.reduce((m, r) => r.date > m ? r.date : m, '');
+      after = newest ? Date.parse(newest) / 1000 + 86400 : Date.now() / 1000 - 60 * 86400; }
+    setStatus('Strava: checking for new rides…');
+    let acts = [], page = 1;
+    for (;;) { const a = await svGet(`/athlete/activities?after=${Math.floor(after)}&per_page=100&page=${page}`); acts = acts.concat(a); if (a.length < 100 || page++ > 5) break; }
+    let nRide = 0, nPhoto = 0, newest = after;
+    for (const a of acts) {
+      newest = Math.max(newest, Date.parse(a.start_date) / 1000);
+      if (RIDE_TYPES.includes(a.sport_type || a.type) && !a.trainer && a.start_latlng && a.start_latlng.length) {
+        const st = await svGet(`/activities/${a.id}/streams?keys=latlng,time,moving&key_by_type=true`);
+        const ll = st.latlng?.data, tt = st.time?.data, mv = st.moving?.data;
+        if (ll && tt && ll.length > 50) {
+          const pts = []; let tmov = 0, kept = null; const cl = Math.cos(ll[0][0] * Math.PI / 180);
+          for (let i = 0; i < ll.length; i++) {
+            if (i && (mv ? mv[i] : true) && tt[i] - tt[i - 1] <= 10) tmov += tt[i] - tt[i - 1];
+            const [la, lo] = ll[i];
+            if (!kept || Math.hypot((lo - kept[1]) * cl * 111320, (la - kept[0]) * 110540) >= 25) { kept = [la, lo]; pts.push(Math.round(la * 1e5), Math.round(lo * 1e5), tmov); }
+          }
+          const bike = a.sport_type === 'GravelRide' ? 'gravel' : await gearBike(a.gear_id);
+          await dbStore('outdoor', 'readwrite', s => s.put({ id: String(a.id), date: a.start_date_local.slice(0, 10), name: a.name,
+            bike, km: Math.round(a.distance / 100) / 10, pts }));
+          nRide++;
+        }
+      }
+      if (a.total_photo_count > 0 && !a.trainer) {
+        const ph = await svGet(`/activities/${a.id}/photos?size=1024&photo_sources=true`);
+        for (const p of ph) {
+          const url = p.urls && Object.values(p.urls)[0];
+          if (!p.location || p.location.length !== 2 || !url || !p.unique_id) continue;
+          const src = await photoData(url), d = (p.created_at_local || a.start_date_local).slice(0, 10).split('-');
+          const rec = { id: p.unique_id, lat: p.location[0], lon: p.location[1], date: `${+d[2]}.${+d[1]}.${d[0]}`, caption: (p.caption || '').trim() || a.name };
+          await dbStore('libimg', 'readwrite', s => s.put({ id: rec.id, src }));
+          await dbStore('libidx', 'readwrite', s => s.put(rec));
+          nPhoto++;
+        }
+      }
+    }
+    if (nRide) await dbStore('ghostcache', 'readwrite', st => st.clear());
+    SV.set({ lastSync: newest, lastSyncAt: Date.now() });
+    const msg = `Strava sync: ${nRide} new rides, ${nPhoto} new photos`;
+    log(msg); if (manual || nRide || nPhoto) setStatus(msg);
+    if (nRide) { showOutdoorInfo(); pickGhost(); }
+    if (nPhoto) { showLibInfo(); loadRoutePhotos(); }
+  } catch (e) { log('Strava sync: ' + errText(e)); if (manual) setStatus('Strava sync failed – see log'); }
+  syncing = false; stravaUi();
+}
+$('btnSync').onclick = () => stravaSync(true);
+setTimeout(() => { const at = SV.get('lastSyncAt') || 0; if (Date.now() - at > 12 * 3600e3) stravaSync(false); }, 4000);
+
 $('btnStrava').onclick = async () => {
   if (S.samples.length < 10) { setStatus('Ride too short to upload'); return; }
   if (S.running) { S.running = false; updateRunUi(); }
@@ -1625,7 +1891,7 @@ $('btnStrava').onclick = async () => {
     fd.append('name', rideName());
     const analysis = await rideAnalysis().catch(e => { log('Analysis: ' + errText(e)); return ''; });
     fd.append('description', `Recorded on RÄÄKKI ${VERSION}, a trainer app by Martti Vilminko · Virtual bike: ${B.name} · Rider + bike today: ${S.mass.toFixed(1)} kg`
-      + (analysis ? '\n\n' + analysis : ''));
+      + (analysis ? '\n\n' + analysis : '') + (newFeatures() ? '\n\n' + newFeatures() : ''));
     fd.append('sport_type', 'VirtualRide');
     fd.append('external_id', 'raakki-' + S.samples[0].t);
     let r = await fetch('https://www.strava.com/api/v3/uploads', { method: 'POST', headers: { Authorization: 'Bearer ' + token }, body: fd });
@@ -1637,8 +1903,9 @@ $('btnStrava').onclick = async () => {
     if (j.error) throw new Error(j.error);
     if (!j.activity_id) throw new Error('Strava is still processing – check Strava in a moment');
     S.savedCount = S.samples.length; updateRunUi(); saveRideToHistory('strava');
+    try { localStorage.setItem('polku_announced', VERSION); } catch {}
     const url = 'https://www.strava.com/activities/' + j.activity_id;
-    log('Strava: uploaded ' + url); setStatus('Uploaded to Strava ✓');
+    rideEndLog(); log('Strava: uploaded ' + url); setStatus('Uploaded to Strava ✓');
     $('stravaLink').href = url; $('stravaLink').style.display = '';
   } catch (e) {
     log('Strava upload: ' + errText(e) + (e instanceof TypeError ? ' – the browser blocked the request (CORS)' : ''));
@@ -1647,77 +1914,204 @@ $('btnStrava').onclick = async () => {
 };
 stravaUi();
 
-$('btnKReset').onclick = () => { S.k = 1.6; try { localStorage.setItem('polku_k', '1.600'); } catch {} log('Calibration reset (k = 1.6)'); showK(); };
-function showK() { $('kInfo').textContent = `Trainer calibration k = ${S.k.toFixed(2)}`; }
+$('btnKReset').onclick = () => { S.k = 1.6; S.k0 = 1.6; try { localStorage.setItem('polku_k', '1.600'); } catch {} log('Calibration reset (k = 1.6)'); showK(); };
+function showK() { const r = trackRatio();
+  $('kInfo').textContent = `Trainer calibration k = ${S.k.toFixed(2)}` + (r ? ` · trainer delivers ${Math.round(r * 100)} % of the model (this ride)` : ''); }
 setInterval(showK, 5000); setTimeout(showK, 0);
 
-// ================= 📷 ride snapshot (1920×1080 JPEG → share sheet → Photos → add to Strava) =================
-async function rideSnapshot() {
-  const W = 1920, H = 1080, c = document.createElement('canvas'); c.width = W; c.height = H;
-  const x = c.getContext('2d'), F = '-apple-system, "Helvetica Neue", Arial, sans-serif';
-  const bg = '#0d0f12', tile = '#181b20', dim = '#8a929c', txt = '#eceae6', acc = '#f0b33c';
-  x.fillStyle = bg; x.fillRect(0, 0, W, H);
+// ================= 📷 ride snapshot: 1920×1080 JPEG with the route location in EXIF =================
+// The layout follows the moment: finish card, route photo (within 300 m), ghost duel (< 30 s), climb, or the basic view.
+const SNAP_PHOTO_M = 300, SNAP_GHOST_S = 30, SNAP_CLIMB = 3;
+function snapContext(force) {
+  if (force) return typeof force === 'object' ? force : { kind: force };
+  if (!S.route) return { kind: 'default' };
+  if (S.routeDone) return { kind: 'finish' };
+  const rd = routeDist();
+  const ph = S.photos.filter(p => p.src.startsWith('data:') && Math.abs(p.d - rd) <= SNAP_PHOTO_M).sort((a, b) => Math.abs(a.d - rd) - Math.abs(b.d - rd))[0];
+  if (ph) return { kind: 'photo', photo: ph };
+  if (ghostActive() && S.elapsed > 30) { const gap = S.elapsed - ghostT(rd); if (Math.abs(gap) < SNAP_GHOST_S) return { kind: 'ghost', gap }; }
+  const c = climbAt(rd); if (c) return { kind: 'climb', climb: c };
+  return { kind: 'default' };
+}
+function climbAt(rd) {                      // the climb around this spot: grade over 1.5 %, ≥ 300 m, avg ≥ 3 %
+  const r = S.route, n = r.alt.length, i = Math.round(rd / r.step), w = Math.round(50 / r.step);
+  const g = j => { const a = Math.max(0, j - w), b = Math.min(n - 1, j + w); return b > a ? (r.alt[b] - r.alt[a]) / ((b - a) * r.step) * 100 : 0; };
+  if (g(i) < 1.5) return null;
+  let a = i, b = i; while (a > 0 && g(a - 1) >= 1.5) a--; while (b < n - 1 && g(b + 1) >= 1.5) b++;
+  const len = (b - a) * r.step, rise = r.alt[b] - r.alt[a];
+  return len >= 300 && rise / len * 100 >= SNAP_CLIMB ? { d0: a * r.step, d1: b * r.step, len, rise, avg: rise / len * 100 } : null;
+}
+const loadImg = src => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
+async function rideSnapshot(force) {
+  const ctx = snapContext(force), R = S.route, W = 1920, H = 1080;
+  const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d');
+  const F = '-apple-system, "Helvetica Neue", Arial, sans-serif';
+  const C = { bg: '#0d0f12', tile: '#181b20', dim: '#8a929c', txt: '#eceae6', acc: '#f0b33c', ghost: '#2bb3c9', ok: '#3ecf8e', bad: '#ff6b5e' };
+  const gradeColor = g => g <= 1 ? '#3b82c4' : g <= 4 ? '#e5c33a' : g <= 8 ? '#ef8a2e' : '#e0453a';
   const rr = (X, Y, w, h, r = 18) => { x.beginPath(); x.roundRect ? x.roundRect(X, Y, w, h, r) : x.rect(X, Y, w, h); };
-  // header
-  x.fillStyle = txt; x.font = `800 44px ${F}`; x.textBaseline = 'middle'; x.fillText('RÄÄKKI', 40, 52);
-  const hw = x.measureText('RÄÄKKI').width;
-  x.fillStyle = acc; x.font = `600 40px ${F}`;
-  x.fillText(S.route ? S.route.name : 'Free ride', 40 + hw + 30, 52);
-  x.fillStyle = dim; x.font = `400 28px ${F}`; x.textAlign = 'right';
-  const d0 = S.samples.length ? new Date(S.samples[0].t) : new Date();
-  x.fillText(`${d0.toLocaleDateString('en-GB')} · ${BIKES[S.bike].short} · ${VERSION}`, W - 40, 52); x.textAlign = 'left';
-  // stats
+  const panel = (X, Y, w, h, col = C.tile) => { x.fillStyle = col; rr(X, Y, w, h); x.fill(); };
+  const rd = R ? routeDist() : 0, idxAt = d => Math.max(0, Math.min(R.lat.length - 1, Math.round(d / R.step)));
+  const day = (S.samples.length ? new Date(S.samples[0].t) : new Date()).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  const SUB = `${day} · ${BIKES[S.bike].short} · ${VERSION}`;
   let asc = 0; for (let i = 1; i < S.samples.length; i++) { const a = +S.samples[i].alt, b = +S.samples[i - 1].alt; if (a > b) asc += a - b; }
-  const hrs = S.samples.map(r => +r.hr).filter(v => v > 0), hrAvg = hrs.length ? Math.round(hrs.reduce((a, b) => a + b, 0) / hrs.length) : null;
-  const vAvg = S.elapsed > 0 ? S.dist / S.elapsed * 3.6 : 0;
-  const stats = [['Time', fmtTime(S.elapsed), ''], ['Distance', (S.dist / 1000).toFixed(1), 'km'], ['Avg power', avgPower() ?? '–', 'W'],
-    ['Avg speed', vAvg.toFixed(1), 'km/h'], ['Ascent', S.samples.length ? Math.round(asc) : '–', 'm'], ['Avg HR', hrAvg ?? '–', 'bpm']];
-  const sw = (W - 80 - 5 * 16) / 6;
-  stats.forEach(([k, v, u], i) => {
-    const X = 40 + i * (sw + 16), Y = 100; x.fillStyle = tile; rr(X, Y, sw, 150); x.fill();
-    x.fillStyle = dim; x.font = `600 22px ${F}`; x.fillText(k.toUpperCase(), X + 24, Y + 34);
-    x.fillStyle = txt; x.font = `700 64px ${F}`; x.fillText(String(v), X + 24, Y + 98);
-    const vw = x.measureText(String(v)).width; x.fillStyle = dim; x.font = `600 26px ${F}`; x.fillText(u, X + 24 + vw + 10, Y + 110);
-  });
-  // ghost line
-  const gb = $('ghostBadge'); let top = 270;
-  if (gb.style.display !== 'none' && gb.textContent) {
-    x.fillStyle = /ahead/.test(gb.className) ? '#3ecf8e' : /behind/.test(gb.className) ? '#ff6b5e' : '#2bb3c9';
-    x.font = `600 30px ${F}`; x.fillText(gb.textContent, 40, 292); top = 320; }
-  // panels: map left, photo (if any) + profile right
-  const drawFit = (src, X, Y, w, h, cover) => {
-    const sw2 = src.naturalWidth || src.width, sh2 = src.naturalHeight || src.height; if (!sw2 || !sh2) return;
-    const s = cover ? Math.max(w / sw2, h / sh2) : Math.min(w / sw2, h / sh2), dw = sw2 * s, dh = sh2 * s;
-    x.save(); rr(X, Y, w, h); x.clip(); x.drawImage(src, X + (w - dw) / 2, Y + (h - dh) / 2, dw, dh); x.restore(); };
-  const panel = (X, Y, w, h) => { x.fillStyle = tile; rr(X, Y, w, h); x.fill(); };
-  const bottom = H - 40, mapW = 640, rX = 40 + mapW + 20, rW = W - 40 - rX;
-  const img = $('photoImg'), hasPhoto = S.route && img.getAttribute('src') && img.complete && img.naturalWidth > 0;
-  const ph = Math.round((bottom - top) * 0.62), profH = hasPhoto ? bottom - top - ph - 20 : bottom - top;
-  const SC = 2, zoom = S.mapZoom;
-  if (S.route) {                                   // redraw map + profile at snapshot size, then restore
-    S.snap = true; S.mapZoom = false;
-    $('cvMap')._snap = { w: mapW / SC, h: (bottom - top) / SC, s: SC }; $('cvProfile')._snap = { w: rW / SC, h: profH / SC, s: SC };
-    mapCache = null; lastDraw = 0; drawRoute();
+  const avgV = S.elapsed > 0 ? (S.dist / S.elapsed * 3.6).toFixed(1) : '–', avgC = S.agg.cn ? Math.round(S.agg.c / S.agg.cn) : '–';
+  const header = title => { x.textBaseline = 'middle'; x.textAlign = 'left';
+    x.fillStyle = C.txt; x.font = `800 44px ${F}`; x.fillText('RÄÄKKI', 40, 52);
+    const w = x.measureText('RÄÄKKI').width; x.fillStyle = C.acc; x.font = `600 40px ${F}`; x.fillText(title, 40 + w + 28, 52);
+    x.fillStyle = C.dim; x.font = `400 28px ${F}`; x.textAlign = 'right'; x.fillText(SUB, W - 40, 52); x.textAlign = 'left'; };
+  const stat = (X, Y, label, val, unit, size = 64, col = C.txt) => { x.textBaseline = 'alphabetic';
+    x.fillStyle = C.dim; x.font = `600 22px ${F}`; x.fillText(label.toUpperCase(), X, Y);
+    x.fillStyle = col; x.font = `700 ${size}px ${F}`; x.fillText(String(val), X, Y + size + 4);
+    const vw = x.measureText(String(val)).width; x.fillStyle = C.dim; x.font = `600 ${Math.round(size * 0.4)}px ${F}`; x.fillText(unit, X + vw + 10, Y + size + 4); };
+  const statRow = (X, Y, w, items, size = 64, bg = C.tile) => { const gap = 16, tw = (w - gap * (items.length - 1)) / items.length;
+    items.forEach(([k, v, u], i) => { if (bg) panel(X + i * (tw + gap), Y, tw, size + 86, bg); stat(X + i * (tw + gap) + 24, Y + 38, k, v, u, size); }); };
+  const pw = Math.round(S.power), hr = S.hr ?? '–';
+  const core = () => [['Time', fmtTime(S.elapsed), ''], ['Distance', (S.dist / 1000).toFixed(1), 'km'], ['Power', pw, `W · avg ${avgPower() ?? '–'}`],
+    ['Speed', (S.speed * 3.6).toFixed(1), `km/h · avg ${avgV}`], ['Heart rate', hr, `bpm · avg ${avgHr() ?? '–'}`]];
+  const drawMap = (X, Y, w, h, o = {}) => {
+    const k = idxAt(rd), cl = Math.cos(R.lat[0] * Math.PI / 180), px = R.lon.map(v => v * cl), py = R.lat;
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (let i = 0; i < px.length; i++) { x0 = Math.min(x0, px[i]); x1 = Math.max(x1, px[i]); y0 = Math.min(y0, py[i]); y1 = Math.max(y1, py[i]); }
+    const pad = 30, s = Math.min((w - 2 * pad) / (x1 - x0 || 1e-9), (h - 2 * pad) / (y1 - y0 || 1e-9));
+    const ox = X + (w - (x1 - x0) * s) / 2, oy = Y + (h - (y1 - y0) * s) / 2, P = i => [ox + (px[i] - x0) * s, oy + (y1 - py[i]) * s];
+    const line = (to, col) => { x.strokeStyle = col; x.lineWidth = o.lw || 4; x.lineJoin = x.lineCap = 'round'; x.beginPath();
+      for (let i = 0; i <= to; i += 2) { const [a, b] = P(i); i ? x.lineTo(a, b) : x.moveTo(a, b); } x.stroke(); };
+    line(px.length - 1, '#4a4f57'); if (!o.all) line(k, C.acc); else line(px.length - 1, C.acc);
+    const dot = (d, col, r) => { const [a, b] = P(idxAt(d)); x.fillStyle = C.txt; x.beginPath(); x.arc(a, b, r + 3, 0, 7); x.fill(); x.fillStyle = col; x.beginPath(); x.arc(a, b, r, 0, 7); x.fill(); };
+    if (o.ghostD != null) dot(o.ghostD, C.ghost, o.dot || 11);
+    if (o.photoD != null) { const [a, b] = P(idxAt(o.photoD)); x.strokeStyle = '#fff'; x.lineWidth = 3; x.beginPath(); x.arc(a, b, 16, 0, 7); x.stroke(); }
+    if (!o.all) dot(rd, C.acc, o.dot || 11);
+  };
+  const drawProfile = (X, Y, w, h, from = 0, to = R.len, o = {}) => {
+    const i0 = idxAt(from), i1 = Math.max(i0 + 1, idxAt(to)), k = idxAt(rd);
+    let lo = Infinity, hi = -Infinity; for (let i = i0; i <= i1; i++) { lo = Math.min(lo, R.alt[i]); hi = Math.max(hi, R.alt[i]); }
+    const span = Math.max(o.minSpan || 10, hi - lo); lo = (hi + lo) / 2 - span * 0.55; hi = lo + span * 1.15;
+    const XP = i => X + (i - i0) / (i1 - i0) * w, YP = a => Y + h - (a - lo) / (hi - lo) * h, st = Math.max(1, Math.floor((i1 - i0) / w * 2));
+    for (let i = i0; i < i1; i += st) { const j = Math.min(i1, i + st), g = (R.alt[j] - R.alt[i]) / ((j - i) * R.step) * 100, past = o.all || i <= k;
+      x.fillStyle = o.byGrade ? gradeColor(g) + (past ? 'ff' : '77') : (past ? C.acc + 'aa' : '#3a3f47');
+      x.beginPath(); x.moveTo(XP(i), Y + h); x.lineTo(XP(i), YP(R.alt[i])); x.lineTo(XP(j) + 0.8, YP(R.alt[j])); x.lineTo(XP(j) + 0.8, Y + h); x.fill(); }
+    const dot = (d, col, r) => { const g = idxAt(d); if (g < i0 || g > i1) return; x.fillStyle = C.txt; x.beginPath(); x.arc(XP(g), YP(R.alt[g]), r + 3, 0, 7); x.fill(); x.fillStyle = col; x.beginPath(); x.arc(XP(g), YP(R.alt[g]), r, 0, 7); x.fill(); };
+    if (o.ghostD != null) dot(o.ghostD, C.ghost, 9);
+    if (!o.all) dot(rd, C.acc, 10);
+  };
+  const bg = () => { x.fillStyle = C.bg; x.fillRect(0, 0, W, H); };
+  const k = ctx.kind;
+  if (!R) {
+    bg(); header('Free ride'); statRow(40, 100, W - 80, core().concat([['Cadence', Math.round(S.cad), `rpm · avg ${avgC}`]]), 60);
+  } else if (k === 'photo') {
+    const img = await loadImg(ctx.photo.src); bg();
+    const s = Math.max(W / img.width, H / img.height), dw = img.width * s, dh = img.height * s; x.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
+    let g = x.createLinearGradient(0, 0, 0, 200); g.addColorStop(0, 'rgba(0,0,0,.75)'); g.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = g; x.fillRect(0, 0, W, 200);
+    g = x.createLinearGradient(0, H - 380, 0, H); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.85)'); x.fillStyle = g; x.fillRect(0, H - 380, W, 380);
+    header(R.name);
+    const cap = [ctx.photo.caption, ctx.photo.date].filter(Boolean).join(' · ');
+    if (cap) { x.fillStyle = 'rgba(255,255,255,.85)'; x.font = `italic 400 26px ${F}`; x.textBaseline = 'alphabetic'; x.fillText(cap, 40, H - 210); }
+    const it = core(), tw = (W - 80) / it.length; it.forEach(([a, v, u], i) => stat(40 + i * tw, H - 160, a, v, u, 64));
+    x.fillStyle = 'rgba(13,15,18,.72)'; rr(W - 380, 110, 340, 260); x.fill(); drawMap(W - 380, 110, 340, 260, { lw: 3, dot: 8, photoD: ctx.photo.d });
+  } else if (k === 'climb') {
+    const cl = ctx.climb; bg(); header(R.name);
+    panel(40, 100, 1240, 940);
+    x.fillStyle = C.dim; x.font = `600 24px ${F}`; x.textBaseline = 'alphabetic';
+    x.fillText(`CLIMB · ${(cl.len / 1000).toFixed(1)} km · avg ${cl.avg.toFixed(1)} % · +${Math.round(cl.rise)} m`, 76, 150);
+    drawProfile(76, 190, 1168, 800, cl.d0 - 150, cl.d1 + 150, { byGrade: true, minSpan: 30 });
+    const done = Math.max(0, Math.min(100, Math.round((rd - cl.d0) / cl.len * 100)));
+    x.fillStyle = C.txt; x.font = `600 26px ${F}`; x.fillText(`${done} % done · ${Math.max(0, Math.round(cl.d1 - rd))} m to the top`, 76, 1015);
+    panel(1300, 100, 580, 330); stat(1336, 150, 'Grade now', S.grade.toFixed(1), '%', 150, gradeColor(S.grade));
+    panel(1300, 450, 285, 280); stat(1330, 500, 'Power', pw, 'W', 76);
+    panel(1595, 450, 285, 280); stat(1625, 500, 'Speed', (S.speed * 3.6).toFixed(1), 'km/h', 76);
+    panel(1300, 750, 285, 290); stat(1330, 800, 'Heart rate', hr, 'bpm', 76);
+    panel(1595, 750, 285, 290); stat(1625, 800, 'Cadence', Math.round(S.cad), 'rpm', 76);
+  } else if (k === 'ghost') {
+    const gD = ghostDist(S.elapsed), gap = ctx.gap, g = S.ghost; bg(); header(R.name);
+    panel(40, 100, 1100, 940); drawMap(40, 100, 1100, 940, { ghostD: gD, dot: 14 });
+    panel(1160, 100, 720, 420); x.textBaseline = 'alphabetic';
+    x.fillStyle = C.dim; x.font = `600 24px ${F}`;
+    x.fillText(`GHOST · ${ghostTag().toUpperCase()} · ${g.source === 'raakki' ? 'RÄÄKKI' : 'OUTDOOR'} ${new Date(g.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`, 1196, 150);
+    x.fillStyle = gap > 0 ? C.bad : C.ok; x.font = `800 170px ${F}`; x.fillText(fmtGap(gap), 1196, 330);
+    x.fillStyle = C.txt; x.font = `600 44px ${F}`; x.fillText(gap > 0 ? 'behind the ghost' : 'ahead of the ghost', 1196, 400);
+    x.fillStyle = C.dim; x.font = `500 28px ${F}`; x.fillText(`${Math.round(Math.abs(gD - rd))} m`, 1196, 460);
+    panel(1160, 540, 720, 230); drawProfile(1190, 570, 660, 170, rd - 1500, rd + 1500, { ghostD: gD, minSpan: 20 });
+    panel(1160, 790, 350, 250); stat(1190, 840, 'Time', fmtTime(S.elapsed), '', 68);
+    panel(1530, 790, 350, 250); stat(1560, 840, 'Power', pw, `W · avg ${avgPower() ?? '–'}`, 68);
+  } else if (k === 'finish') {
+    const rk = await rideRank().catch(() => null);
+    bg(); const gr = x.createLinearGradient(0, 0, W, H); gr.addColorStop(0, '#1a1508'); gr.addColorStop(1, C.bg); x.fillStyle = gr; x.fillRect(0, 0, W, H);
+    header('Finished'); x.textBaseline = 'alphabetic';
+    x.fillStyle = C.acc; x.font = `800 84px ${F}`; x.fillText(`${R.name} · ${(R.len / 1000).toFixed(1)} km`, 60, 210);
+    x.fillStyle = C.txt; x.font = `800 230px ${F}`; x.fillText(fmtTime(rk ? rk.myT : S.elapsed), 50, 440);
+    const line = rk ? (rk.first ? ['First RÄÄKKI ride on this route'].concat(rk.parts) : rk.parts) : [];
+    if (line.length) { x.font = `600 36px ${F}`; x.fillText(line.map((p, i) => i ? p : p[0].toUpperCase() + p.slice(1)).join(' · '), 60, 520); }
+    statRow(60, 570, 1060, [['Avg power', avgPower() ?? '–', 'W'], ['Avg speed', avgV, 'km/h'], ['Avg HR', avgHr() ?? '–', 'bpm']], 70, 'rgba(255,255,255,.06)');
+    statRow(60, 760, 1060, [['Ascent', Math.round(asc), 'm'], ['Avg cadence', avgC, 'rpm'], ['Energy', Math.round(S.energy / 1000), 'kJ']], 70, 'rgba(255,255,255,.06)');
+    panel(1160, 120, 720, 600, 'rgba(255,255,255,.05)'); drawMap(1160, 120, 720, 600, { all: true });
+    panel(1160, 740, 720, 300, 'rgba(255,255,255,.05)'); drawProfile(1190, 770, 660, 240, 0, R.len, { all: true });
+  } else {
+    bg(); header(R.name);
+    statRow(40, 100, W - 80, [['Time', fmtTime(S.elapsed), ''], ['Distance', (S.dist / 1000).toFixed(1), 'km'], ['Avg power', avgPower() ?? '–', 'W'],
+      ['Avg speed', avgV, 'km/h'], ['Ascent', Math.round(asc), 'm'], ['Avg HR', avgHr() ?? '–', 'bpm']], 60);
+    panel(40, 290, 640, 750); drawMap(40, 290, 640, 750);
+    panel(700, 290, W - 740, 750); drawProfile(730, 330, W - 800, 680);
   }
-  if (S.route) {
-    panel(40, top, mapW, bottom - top); drawFit($('cvMap'), 40, top, mapW, bottom - top, false);
-    if (hasPhoto) {
-      x.fillStyle = '#000'; rr(rX, top, rW, ph); x.fill(); drawFit(img, rX, top, rW, ph, false);
-      if (lastPhotoCap) { x.fillStyle = 'rgba(0,0,0,.55)'; x.fillRect(rX, top + ph - 52, rW, 52);
-        x.fillStyle = txt; x.font = `400 24px ${F}`; x.fillText(lastPhotoCap, rX + 20, top + ph - 26); }
-      panel(rX, top + ph + 20, rW, bottom - top - ph - 20); drawFit($('cvProfile'), rX, top + ph + 20, rW, bottom - top - ph - 20, false);
-    } else { panel(rX, top, rW, bottom - top); drawFit($('cvProfile'), rX, top, rW, bottom - top, false); }
-  } else { panel(40, top, W - 80, bottom - top); x.fillStyle = dim; x.font = `600 36px ${F}`; x.textAlign = 'center';
-    x.fillText('Free ride without a route', W / 2, (top + bottom) / 2); x.textAlign = 'left'; }
-  if (S.route) { delete $('cvMap')._snap; delete $('cvProfile')._snap; S.snap = false; S.mapZoom = zoom; mapCache = null; lastDraw = 0; drawRoute(); }
   const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.9));
-  const name = 'Raakki_' + (S.route ? S.route.name.replace(/\W+/g, '_') + '_' : '') + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.jpg';
-  return new File([blob], name, { type: 'image/jpeg' });
+  const pos = R ? routePos() : null;
+  const out = await withExif(blob, { lat: pos?.lat, lon: pos?.lon, alt: pos?.alt, when: new Date() });
+  const name = 'Raakki_' + (R ? R.name.replace(/\W+/g, '_') + '_' : '') + k + '_' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.jpg';
+  return new File([out], name, { type: 'image/jpeg' });
+}
+// Minimal EXIF writer: DateTimeOriginal + GPS position, so Strava/Photos place the picture on the route.
+async function withExif(blob, { lat, lon, alt, when }) {
+  const jpg = new Uint8Array(await blob.arrayBuffer());
+  if (jpg[0] !== 0xFF || jpg[1] !== 0xD8) return blob;
+  const pad = n => String(n).padStart(2, '0'), d = when;
+  const dt = `${d.getFullYear()}:${pad(d.getMonth() + 1)}:${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}\0`;
+  const ifd0 = [], exif = [[0x9003, 2, dt]], gps = [];
+  const hasPos = isFinite(lat) && isFinite(lon);
+  if (hasPos) {
+    const dms = v => { v = Math.abs(v); const D = Math.floor(v), M = Math.floor((v - D) * 60), Sx = Math.round(((v - D) * 60 - M) * 60 * 1000); return [[D, 1], [M, 1], [Sx, 1000]]; };
+    gps.push([0x0000, 1, [2, 3, 0, 0]], [0x0001, 2, (lat >= 0 ? 'N' : 'S') + '\0'], [0x0002, 5, dms(lat)], [0x0003, 2, (lon >= 0 ? 'E' : 'W') + '\0'], [0x0004, 5, dms(lon)]);
+    if (isFinite(alt)) gps.push([0x0005, 1, [alt < 0 ? 1 : 0]], [0x0006, 5, [[Math.round(Math.abs(alt) * 10), 10]]]);
+  }
+  ifd0.push([0x0132, 2, dt], [0x0131, 2, `RAAKKI ${VERSION}\0`]);
+  // layout: TIFF header (8) | IFD0 | EXIF IFD | GPS IFD | data
+  const enc = new TextEncoder(), parts = [];
+  const size = e => { const [, t, v] = e; const n = t === 2 ? enc.encode(v).length : t === 5 ? v.length * 8 : v.length; return { n, bytes: t === 2 ? enc.encode(v) : null }; };
+  const ifds = [ifd0.concat([[0x8769, 4, [0]]], hasPos ? [[0x8825, 4, [0]]] : []), exif, gps].filter(l => l.length);
+  for (const l of ifds) l.sort((a, b) => a[0] - b[0]);
+  let off = 8; const ifdOff = ifds.map(l => { const o = off; off += 2 + l.length * 12 + 4; return o; });
+  ifds[0].find(e => e[0] === 0x8769)[2] = [ifdOff[1]]; if (hasPos) ifds[0].find(e => e[0] === 0x8825)[2] = [ifdOff[2]];
+  const buf = new ArrayBuffer(4096), dv = new DataView(buf), u8 = new Uint8Array(buf);
+  dv.setUint16(0, 0x4D4D); dv.setUint16(2, 42); dv.setUint32(4, 8);
+  let dataOff = off;
+  ifds.forEach((l, li) => {
+    let p = ifdOff[li]; dv.setUint16(p, l.length); p += 2;
+    for (const e of l) {
+      const [tag, type, v] = e; dv.setUint16(p, tag); dv.setUint16(p + 2, type);
+      if (type === 2) { const b = enc.encode(v); dv.setUint32(p + 4, b.length); if (b.length <= 4) u8.set(b, p + 8); else { dv.setUint32(p + 8, dataOff); u8.set(b, dataOff); dataOff += b.length + (b.length & 1); } }
+      else if (type === 5) { dv.setUint32(p + 4, v.length); dv.setUint32(p + 8, dataOff); for (const [nu, de] of v) { dv.setUint32(dataOff, nu); dv.setUint32(dataOff + 4, de); dataOff += 8; } }
+      else if (type === 4) { dv.setUint32(p + 4, 1); dv.setUint32(p + 8, v[0]); }
+      else if (type === 1) { dv.setUint32(p + 4, v.length); u8.set(v, p + 8); }
+      p += 12;
+    }
+    dv.setUint32(p, 0);
+  });
+  const tiff = u8.slice(0, dataOff), head = enc.encode('Exif\0\0');
+  const app1 = new Uint8Array(4 + head.length + tiff.length); app1[0] = 0xFF; app1[1] = 0xE1;
+  new DataView(app1.buffer).setUint16(2, 2 + head.length + tiff.length); app1.set(head, 4); app1.set(tiff, 4 + head.length);
+  return new Blob([jpg.slice(0, 2), app1, jpg.slice(2)], { type: 'image/jpeg' });
 }
 $('btnShot').onclick = async () => {
   try { const f = await rideSnapshot(); if (await shareFile(f)) setStatus('Snapshot ready'); }
   catch (e) { log('Snapshot: ' + errText(e)); setStatus('Snapshot failed'); }
 };
+// Finish card: made automatically when the route is completed, saved with one tap (iOS only allows saving from a tap)
+async function showFinishCard() {
+  try {
+    const f = await rideSnapshot('finish'), url = URL.createObjectURL(f);
+    $('finishImg').src = url; $('finishCard').classList.add('show');
+    $('btnFinishSave').onclick = async () => { if (await shareFile(f)) { $('finishCard').classList.remove('show'); setStatus('Finish card saved'); } };
+  } catch (e) { log('Finish card: ' + errText(e)); }
+}
+$('btnFinishClose').onclick = () => $('finishCard').classList.remove('show');
 
 // ---------- Menu ----------
 const setMenu = open => { document.body.classList.toggle('menuOpen', open); };
