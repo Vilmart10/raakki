@@ -272,7 +272,7 @@
 
 <script>
 'use strict';
-const VERSION = 'v0.38';
+const VERSION = 'v0.39';
 document.getElementById('ver').textContent = VERSION;
 document.title = 'RÄÄKKI ' + VERSION;
 // ---------- UUIDs (Bluetooth SIG) ----------
@@ -530,10 +530,14 @@ function shift(d) {
 const DT = 0.25;
 function tick() {
   if (S.demo) {
-    // Demo rider: effort set by the hill (≈120 W on the flat, more uphill, less downhill),
+    // Demo rider: effort set by the hill (≈140 W on the flat, more uphill, less downhill),
     // cadence follows from speed and the chosen gear – like a real rider who cannot spin any gear at 90 rpm.
     const t = performance.now() / 1000;
-    const effort = Math.max(50, Math.min(260, 120 + 10 * S.grade + 12 * Math.sin(t / 11)));
+    // with a ghost the demo rider races it: a little harder when behind, easier when ahead, plus slow surges
+    // (±30 W over a few minutes), so the two keep passing each other
+    let base = 140;
+    if (ghostActive() && S.elapsed > 10) { const gap = S.elapsed - ghostT(routeDist()); base = 130 + Math.max(-40, Math.min(40, gap * 1.5)) + 30 * Math.sin(t / 50); }
+    const effort = Math.max(50, Math.min(280, base + 10 * S.grade + 12 * Math.sin(t / 11)));
     const ratio = S.mode === 'sim' ? realRatio() : RATIOS[S.gear];
     const cadFromSpeed = S.speed / (ratio * WHEEL) * 60;
     S.cad = Math.max(0, Math.min(115, cadFromSpeed + (Math.random() - .5) * 2));
@@ -1745,7 +1749,7 @@ const SV = { get: k => { try { return JSON.parse(localStorage.getItem('raakki_st
 // What's new, listed once in the Strava description of the first upload after an update (per iPad)
 const CHANGES = {
   'v0.37': ['3D route view in the map panel and full screen', 'Bigger ghost gap text'],
-  'v0.38': ['Smoother 3D road', 'Calmer demo rider'],
+  'v0.38': ['Smoother 3D road', 'Demo rider races the ghost'],
   'v0.36': ['Ghosts from all outdoor rides on every route', 'Strava sync for new outdoor rides and photos',
     'Ride snapshots with 5 layouts and the route location', 'Automatic finish card', 'Full backup and restore, multi-file import',
     'Gentler trainer calibration on rolling terrain'],
