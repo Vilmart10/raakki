@@ -272,7 +272,7 @@
 
 <script>
 'use strict';
-const VERSION = 'v0.39';
+const VERSION = 'v0.40';
 document.getElementById('ver').textContent = VERSION;
 document.title = 'RÄÄKKI ' + VERSION;
 // ---------- UUIDs (Bluetooth SIG) ----------
@@ -1750,6 +1750,7 @@ const SV = { get: k => { try { return JSON.parse(localStorage.getItem('raakki_st
 const CHANGES = {
   'v0.37': ['3D route view in the map panel and full screen', 'Bigger ghost gap text'],
   'v0.38': ['Smoother 3D road', 'Demo rider races the ghost'],
+  'v0.40': ['Ghost visible just behind and alongside in 3D'],
   'v0.36': ['Ghosts from all outdoor rides on every route', 'Strava sync for new outdoor rides and photos',
     'Ride snapshots with 5 layouts and the route location', 'Automatic finish card', 'Full backup and restore, multi-file import',
     'Gentler trainer calibration on rolling terrain'],
@@ -2136,7 +2137,7 @@ $('btnFinishClose').onclick = () => $('finishCard').classList.remove('show');
 // ================= 3D route view (wireframe, "Kraftwerk") — in the map panel or full screen =================
 // Trainer control has priority: drawing runs at most 30 times a second, only while the 3D view is shown,
 // and thins itself out when a frame takes too long. Lines are batched per colour into a few strokes.
-const V3 = { mode: 'map', full: false, last: 0, ms: 0, n: 0, lod: 0, wheel: 0, crank: 0, logAt: 0, d: null, g: null };
+const V3 = { mode: 'map', full: false, last: 0, ms: 0, n: 0, lod: 0, wheel: 0, crank: 0, logAt: 0, d: null, g: null, zoom: 1 };
 const V3_GRADE = g => g <= 1 ? '#4f9be0' : g <= 4 ? '#f2cf3c' : g <= 8 ? '#f28c2e' : '#ff4a3d';
 const V3_Z = 2, V3_ROAD = 4, V3_NEAR = 0.3;
 function v3Prep(r) {                                   // smoothed centreline in local metres, once per route
@@ -2163,9 +2164,10 @@ function v3Draw(cv, full) {
   const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
   const norm = a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
   // chase camera, three-quarter view from behind-left
-  const K = full ? 1.35 : 1, h0 = head(d), p0 = at(d), sd = [-Math.sin(h0), Math.cos(h0)];
+  // the camera follows the rear rider of the pair (V3.cam) and looks past the front one, so a ghost close behind is in view too
+  const dc = V3.cam ?? d, K = (full ? 1.35 : 1) * V3.zoom, h0 = head(dc), p0 = at(dc), sd = [-Math.sin(h0), Math.cos(h0)];
   const eye = [p0[0] - Math.cos(h0) * 3 * K + sd[0] * 3.6 * K, p0[1] - Math.sin(h0) * 3 * K + sd[1] * 3.6 * K, p0[2] * V3_Z + 1.7 * K];
-  const la = at(d + 6), f = norm(sub([la[0], la[1], la[2] * V3_Z + 0.9], eye)), rr = norm(cross(f, [0, 0, 1])), uu = cross(rr, f);
+  const la = at(Math.max(d, V3.camFront ?? d) + 6), f = norm(sub([la[0], la[1], la[2] * V3_Z + 0.9], eye)), rr = norm(cross(f, [0, 0, 1])), uu = cross(rr, f);
   const fov = 1 / Math.tan(30 * Math.PI / 180), cx0 = W * (full ? 0.5 : 0.36), cy0 = H * (full ? 0.36 : 0.5);
   const cam = w => { const v = sub(w, eye); return [dot(v, rr), dot(v, uu), dot(v, f)]; };
   const scr = c => [cx0 + c[0] / c[2] * fov * H / 2, cy0 - c[1] / c[2] * fov * H / 2];
@@ -2242,7 +2244,8 @@ function v3Draw(cv, full) {
     }
   };
   const gD = V3.g;
-  if (gD != null && gD > d + 3 && gD < d + 400) rider(gD, '#2bd3e9', V3.crank + 1, -1.2, V3.lod > 0 || gD - d > 50);
+  // ghost from just behind (still in front of the camera), alongside and ahead up to 400 m, in the lane nearer the camera
+  if (gD != null && gD > d - 25 && gD < d + 400) rider(gD, '#2bd3e9', V3.crank + 1, -1.3, V3.lod > 0 || Math.abs(gD - d) > 50);
   rider(d, '#ffffff', V3.crank, 0.4, false);
   x.lineCap = 'round';
   for (const [key, p] of batch) { const i = key.lastIndexOf('|'); x.strokeStyle = key.slice(0, i); x.lineWidth = +key.slice(i + 1); x.stroke(p); }
@@ -2289,6 +2292,13 @@ function v3Loop(now) {
   else { V3.d += S.speed * dt; V3.d += (rd - V3.d) * Math.min(1, dt * 3); }
   let gd = null; if (ghostActive() && S.elapsed > 0) { gd = ghostDist(S.elapsed); if (S.loop) gd = gd % S.route.len; }
   if (gd == null) V3.g = null; else if (V3.g == null || Math.abs(gd - V3.g) > 30) V3.g = gd; else V3.g += (gd - V3.g) * Math.min(1, dt * 4);
+  // a ghost close behind or alongside: the camera pulls back (and up) so both riders are in view, then returns
+  const near = V3.g != null && V3.g > V3.d - 20 && V3.g < V3.d + 4;
+  const behind = near && V3.g < V3.d, camT = behind ? V3.g - 4 : V3.d, frontT = near ? Math.max(V3.d, V3.g) : V3.d, zt = behind ? 1.5 : near ? 1.2 : 1, k = Math.min(1, dt * 2.5);
+  // offsets from my own position are smoothed, so the camera never drifts away from the rider
+  V3.offB = (V3.offB ?? 0) + ((camT - V3.d) - (V3.offB ?? 0)) * k; V3.offF = (V3.offF ?? 0) + ((frontT - V3.d) - (V3.offF ?? 0)) * k;
+  V3.cam = V3.d + V3.offB; V3.camFront = V3.d + V3.offF;
+  V3.zoom += (zt - V3.zoom) * k;
   V3.crank += 2 * Math.PI * (S.cad || 0) / 60 * dt;
   const t0 = performance.now();
   try { v3Draw(V3.full ? $('cv3dFull') : $('cv3d'), V3.full); } catch (e) { log('3D: ' + errText(e)); V3.mode = 'map'; v3Ui(); return; }
