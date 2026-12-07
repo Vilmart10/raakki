@@ -77,11 +77,22 @@
   .menu h3 { font-size:12px; color:var(--dim); text-transform:uppercase; letter-spacing:.08em; margin:14px 0 4px; font-weight:500; }
   .menu pre { max-height:30vh; color:var(--dim); font-size:12px; }
   #cvMap { cursor:pointer; }
-  .ghostBadge { position:absolute; top:8px; right:12px; z-index:4; padding:4px 10px; border-radius:8px; font-weight:600; font-size:15px;
+  .route canvas.cv3d { display:none; background:#000; z-index:1; }
+  .viewSeg { position:absolute; top:8px; left:8px; z-index:3; display:flex; }
+  .viewSeg button { padding:5px 10px; font-size:13px; font-weight:600; border-radius:0; background:#1e2126; color:#ddd; border:1px solid #50555c; margin-left:-1px; }
+  .viewSeg button:first-child { border-radius:8px 0 0 8px; } .viewSeg button:last-child { border-radius:0 8px 8px 0; }
+  .viewSeg button.on { background:var(--acc,#f0b33c); color:#111; border-color:transparent; }
+  .btn3dFull { position:absolute; top:8px; right:8px; z-index:3; padding:4px 9px; font-size:16px; background:#1e2126; color:#eee; border:1px solid #50555c; border-radius:8px; }
+  .v3Full { position:fixed; inset:0; z-index:70; background:#000; display:none; }
+  .v3Full.show { display:block; }
+  .v3Full canvas { position:absolute; inset:0; width:100%; height:100%; display:block; }
+  .btn3dExit { position:absolute; top:22px; left:50%; transform:translateX(-50%); z-index:2; background:transparent; color:#fff; border:1.5px solid #ffffff88;
+    border-radius:0; font:600 18px "Courier New", monospace; padding:8px 18px; }
+  .ghostBadge { position:absolute; top:8px; right:12px; z-index:4; padding:4px 10px; border-radius:8px; font-weight:700; font-size:30px;
     background:#0b2b33; color:#7fe3f2; border:1px solid #2bb3c9; }
   .ghostBadge.ahead { background:#0f3320; color:#8ff0b5; border-color:#5cc28a; }
   .ghostBadge.behind { background:#3a1414; color:#ffb3ae; border-color:#e0605a; }
-  body.tv .ghostBadge { font-size:22px; }
+  body.tv .ghostBadge { font-size:34px; }
   .route { position:relative; }
   .photoPop { display:none; position:absolute; inset:0; z-index:5; background:#000; border-radius:14px; overflow:hidden; cursor:pointer; }
   .photoPop.show { display:block; animation:fadeIn .6s ease; }
@@ -178,12 +189,15 @@
 <div class="route" id="routePanel" style="display:none">
   <div id="ghostBadge" class="ghostBadge" style="display:none"></div>
   <div id="photoPop" class="photoPop"><img id="photoBg" alt="" aria-hidden="true"><img id="photoImg" alt=""><div id="photoCap" class="photoCap"></div><button id="photoClose" class="photoClose" aria-label="Close">✕</button></div>
-  <div class="cvWrap"><canvas id="cvMap"></canvas></div>
+  <div class="cvWrap"><canvas id="cvMap"></canvas><canvas id="cv3d" class="cv3d"></canvas>
+    <div id="viewSeg" class="viewSeg"><button data-v="map" class="on">Map</button><button data-v="zoom">Zoom</button><button data-v="3d">3D</button></div>
+    <button id="btn3dFull" class="btn3dFull" title="3D full screen">⤢</button></div>
   <div class="cvWrap"><canvas id="cvProfile"></canvas></div>
 </div>
 
 
 
+<div id="v3Full" class="v3Full"><canvas id="cv3dFull"></canvas><button id="btn3dExit" class="btn3dExit">⤡ MAP</button></div>
 <div id="finishCard" class="finishCard"><div class="fcBox"><img id="finishImg" alt="Finish card">
   <div class="fcBtns"><button id="btnFinishSave" class="primary">Save photo</button><button id="btnFinishClose">Close</button></div></div></div>
 <div id="lightbox" class="lightbox"><img id="lbImg" alt=""><div id="lbCap" class="photoCap"></div></div>
@@ -258,7 +272,7 @@
 
 <script>
 'use strict';
-const VERSION = 'v0.36';
+const VERSION = 'v0.37';
 document.getElementById('ver').textContent = VERSION;
 document.title = 'RÄÄKKI ' + VERSION;
 // ---------- UUIDs (Bluetooth SIG) ----------
@@ -896,7 +910,7 @@ function selectRoute(name) {
   loadRoutePhotos(); pickGhost();
 }
 $('selRoute').onchange = e => selectRoute(e.target.value);
-$('cvMap').onclick = () => { S.mapZoom = !S.mapZoom; lastDraw = 0; drawRoute(); };
+$('cvMap').onclick = () => { V3.mode = V3.mode === 'zoom' ? 'map' : 'zoom'; v3Ui(); };
 try { S.loop = localStorage.getItem('polku_loop') === '1'; $('chkLoop').checked = S.loop; } catch {}
 $('chkLoop').onchange = e => { S.loop = e.target.checked; S.lap = 0; try { localStorage.setItem('polku_loop', S.loop ? '1' : '0'); } catch {} updateRouteGrade(); lastDraw = 0; render(); };
 $('btnAddFit').onclick = () => $('inFit').click();
@@ -1730,6 +1744,7 @@ const SV = { get: k => { try { return JSON.parse(localStorage.getItem('raakki_st
     try { localStorage.setItem('raakki_strava', JSON.stringify(c)); } catch {} } };
 // What's new, listed once in the Strava description of the first upload after an update (per iPad)
 const CHANGES = {
+  'v0.37': ['3D route view in the map panel and full screen', 'Bigger ghost gap text'],
   'v0.36': ['Ghosts from all outdoor rides on every route', 'Strava sync for new outdoor rides and photos',
     'Ride snapshots with 5 layouts and the route location', 'Automatic finish card', 'Full backup and restore, multi-file import',
     'Gentler trainer calibration on rolling terrain'],
@@ -2112,6 +2127,180 @@ async function showFinishCard() {
   } catch (e) { log('Finish card: ' + errText(e)); }
 }
 $('btnFinishClose').onclick = () => $('finishCard').classList.remove('show');
+
+// ================= 3D route view (wireframe, "Kraftwerk") — in the map panel or full screen =================
+// Trainer control has priority: drawing runs at most 30 times a second, only while the 3D view is shown,
+// and thins itself out when a frame takes too long. Lines are batched per colour into a few strokes.
+const V3 = { mode: 'map', full: false, last: 0, ms: 0, n: 0, lod: 0, wheel: 0, crank: 0, logAt: 0 };
+const V3_GRADE = g => g <= 1 ? '#4f9be0' : g <= 4 ? '#f2cf3c' : g <= 8 ? '#f28c2e' : '#ff4a3d';
+const V3_Z = 2, V3_ROAD = 4, V3_NEAR = 0.3;
+function v3Prep(r) {                                   // smoothed centreline in local metres, once per route
+  if (r._v3) return r._v3;
+  const N = r.lat.length, cl = Math.cos(r.lat[0] * Math.PI / 180), P = new Array(N);
+  for (let i = 0; i < N; i++) P[i] = [(r.lon[i] - r.lon[0]) * cl * 111320, (r.lat[i] - r.lat[0]) * 110540, r.alt[i]];
+  const S2 = P.map((p, i) => { let a = 0, b = 0, c = 0, n = 0; for (let k = -3; k <= 3; k++) { const q = P[Math.max(0, Math.min(N - 1, i + k))]; a += q[0]; b += q[1]; c += q[2]; n++; } return [a / n, b / n, c / n]; });
+  let minZ = Infinity; for (const p of S2) minZ = Math.min(minZ, p[2]);
+  return (r._v3 = { S: S2, N, step: r.step, len: r.len, minZ });
+}
+function v3Draw(cv, full) {
+  const r = S.route; if (!r) return;
+  const G = v3Prep(r), dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+  const cw = cv.clientWidth, ch = cv.clientHeight; if (!cw || !ch) return;
+  if (cv.width !== Math.round(cw * dpr) || cv.height !== Math.round(ch * dpr)) { cv.width = Math.round(cw * dpr); cv.height = Math.round(ch * dpr); }
+  const x = cv.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const W = cw, H = ch, d = routeDist(), WS = Math.max(0.45, Math.min(1, H / 800)) * 0.9;   // line width follows the view size
+  const at = dd => { const f = Math.max(0, Math.min(G.N - 1.001, dd / G.step)), i = Math.floor(f), t = f - i, a = G.S[i], b = G.S[i + 1];
+    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; };
+  const head = dd => { const a = at(dd - 15), b = at(dd + 15); return Math.atan2(b[1] - a[1], b[0] - a[0]); };
+  const pitch = dd => { const a = at(dd - 10), b = at(dd + 10); return Math.atan2((b[2] - a[2]) * V3_Z, 20); };
+  const grade = i => { const a = Math.max(0, i - 3), b = Math.min(G.N - 1, i + 3); return (G.S[b][2] - G.S[a][2]) / ((b - a) * G.step) * 100; };
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const norm = a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+  // chase camera, three-quarter view from behind-left
+  const K = full ? 1.35 : 1, h0 = head(d), p0 = at(d), sd = [-Math.sin(h0), Math.cos(h0)];
+  const eye = [p0[0] - Math.cos(h0) * 3 * K + sd[0] * 3.6 * K, p0[1] - Math.sin(h0) * 3 * K + sd[1] * 3.6 * K, p0[2] * V3_Z + 1.7 * K];
+  const la = at(d + 6), f = norm(sub([la[0], la[1], la[2] * V3_Z + 0.9], eye)), rr = norm(cross(f, [0, 0, 1])), uu = cross(rr, f);
+  const fov = 1 / Math.tan(30 * Math.PI / 180), cx0 = W * (full ? 0.5 : 0.36), cy0 = H * (full ? 0.36 : 0.5);
+  const cam = w => { const v = sub(w, eye); return [dot(v, rr), dot(v, uu), dot(v, f)]; };
+  const scr = c => [cx0 + c[0] / c[2] * fov * H / 2, cy0 - c[1] / c[2] * fov * H / 2];
+  const clip = (a, b) => { const t = (V3_NEAR - a[2]) / (b[2] - a[2]); return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, V3_NEAR]; };
+  const batch = new Map();
+  const line = (a, b, col, w = 1.6) => {
+    let A = cam(a), B = cam(b); if (A[2] < V3_NEAR && B[2] < V3_NEAR) return;
+    if (A[2] < V3_NEAR) A = clip(A, B); else if (B[2] < V3_NEAR) B = clip(B, A);
+    const lw = Math.max(0.5, Math.round(w * WS * Math.min(2.2, Math.max(0.5, 30 / Math.max(1, Math.min(A[2], B[2])))) * 2) / 2), key = col + '|' + lw;
+    let p = batch.get(key); if (!p) batch.set(key, p = new Path2D());
+    const P = scr(A), Q = scr(B); p.moveTo(P[0], P[1]); p.lineTo(Q[0], Q[1]);
+  };
+  const fill = (ws, col, alpha) => { const cs = ws.map(cam), out = [];
+    for (let i = 0; i < cs.length; i++) { const a = cs[i], b = cs[(i + 1) % cs.length]; if (a[2] >= V3_NEAR) out.push(a); if ((a[2] >= V3_NEAR) !== (b[2] >= V3_NEAR)) out.push(clip(a, b)); }
+    if (out.length < 3) return; const p = out.map(scr);
+    x.globalAlpha = alpha; x.fillStyle = col; x.beginPath(); x.moveTo(p[0][0], p[0][1]); for (const q of p.slice(1)) x.lineTo(q[0], q[1]); x.closePath(); x.fill(); x.globalAlpha = 1; };
+  x.fillStyle = '#000'; x.fillRect(0, 0, W, H);
+  // road: grade-coloured surface, edges, white ties every 10 m, posts every 50 m; far part fades (lighter when thinned)
+  const far = Math.min(G.len, d + (V3.lod ? 350 : 600)), minZ = G.minZ * V3_Z - 6;
+  const edge = (dd, s) => { const c = at(dd), h = head(dd); return [c[0] - Math.sin(h) * s, c[1] + Math.cos(h) * s, c[2] * V3_Z]; };
+  for (let dd = Math.floor((d - 20) / 10) * 10; dd < far; dd += 10) {
+    const fade = Math.max(0.18, 1 - (dd - d) / 650), fq = Math.round(fade * 10) / 10, col = V3_GRADE(grade(Math.round(dd / G.step)));
+    const L0 = edge(dd, V3_ROAD / 2), R0 = edge(dd, -V3_ROAD / 2), L1 = edge(dd + 10, V3_ROAD / 2), R1 = edge(dd + 10, -V3_ROAD / 2);
+    fill([L0, L1, R1, R0], col, fq * 0.55);
+    const ca = col + Math.round(fq * 255).toString(16).padStart(2, '0');
+    line(L0, L1, ca, 2.4); line(R0, R1, ca, 2.4); line(L0, R0, '#ffffff' + Math.round(fq * 200).toString(16).padStart(2, '0'), 0.9);
+    if (dd % 50 === 0) { line(L0, [L0[0], L0[1], minZ], '#ffffff70', 1); line(R0, [R0[0], R0[1], minZ], '#ffffff70', 1); }
+    if (dd % 20 === 0) { const c = at(dd), e = at(dd + 6); line([c[0], c[1], c[2] * V3_Z + 0.02], [e[0], e[1], e[2] * V3_Z + 0.02], '#ffffff' + Math.round(fq * 255).toString(16).padStart(2, '0'), 1.1); }
+  }
+  // riders
+  const rider = (dd, col, crank, lateral, simple) => {
+    const c = at(dd), h = head(dd), pt = pitch(dd);
+    const fw = [Math.cos(h) * Math.cos(pt), Math.sin(h) * Math.cos(pt), Math.sin(pt)], sv = [-Math.sin(h), Math.cos(h), 0], up = norm(cross(fw, sv));
+    const o = [c[0] + sv[0] * lateral, c[1] + sv[1] * lateral, c[2] * V3_Z];
+    const W3 = (a, s, u) => [o[0] + fw[0] * a + sv[0] * s + up[0] * u, o[1] + fw[1] * a + sv[1] * s + up[1] * u, o[2] + fw[2] * a + sv[2] * s + up[2] * u];
+    const L = (p, q, w = 1.3) => line(W3(...p), W3(...q), col, w);
+    const poly = (pts, w = 1.3) => { for (let i = 1; i < pts.length; i++) L(pts[i - 1], pts[i], w); };
+    const ring = (C, n1, n2, r1, r2, n = 12, w = 1) => { let prev = null;
+      for (let k = 0; k <= n; k++) { const t = k / n * Math.PI * 2, p = [0, 1, 2].map(i => C[i] + n1[i] * Math.cos(t) * r1 + n2[i] * Math.sin(t) * r2); if (prev) L(prev, p, w); prev = p; } };
+    const tube = (A, B, rA, rB, rings = 3, lines = 6, flat = 1) => {
+      const ax = norm(sub(B, A)), t1 = norm(Math.abs(ax[1]) < 0.9 ? cross(ax, [0, 1, 0]) : cross(ax, [1, 0, 0])), t2 = cross(ax, t1);
+      if (simple) { L(A, B, 2); return; }
+      for (let k = 0; k <= rings; k++) { const q = k / rings, C = A.map((v, i) => v + (B[i] - v) * q), r = rA + (rB - rA) * q; ring(C, t1, t2, r, r * flat, 12, 0.85); }
+      for (let k = 0; k < lines; k++) { const t = k / lines * Math.PI * 2, oA = [0, 1, 2].map(i => t1[i] * Math.cos(t) * rA + t2[i] * Math.sin(t) * rA * flat),
+        oB = [0, 1, 2].map(i => t1[i] * Math.cos(t) * rB + t2[i] * Math.sin(t) * rB * flat); L(A.map((v, i) => v + oA[i]), B.map((v, i) => v + oB[i]), 0.85); } };
+    const rot = -crank;
+    for (const wa of [-0.5, 0.52]) {
+      ring([wa, 0, 0.35], [1, 0, 0], [0, 0, 1], 0.35, 0.35, simple ? 12 : 24, 1.5);
+      if (!simple) { ring([wa, 0, 0.35], [1, 0, 0], [0, 0, 1], 0.31, 0.31, 24, 0.8);
+        for (let k = 0; k < 12; k++) { const t = k / 12 * Math.PI * 2 - V3.wheel; L([wa, 0.03 * (k % 2 ? 1 : -1), 0.35], [wa + Math.cos(t) * 0.31, 0, 0.35 + Math.sin(t) * 0.31], 0.5); } } }
+    const bb = [0, 0, 0.3], st = [-0.17, 0, 0.84], ht = [0.42, 0, 0.8], htT = [0.39, 0, 0.9], ra = [-0.5, 0, 0.35], fa = [0.52, 0, 0.35];
+    L(ra, bb, 1.4); L(bb, st, 1.6); L(st, ra, 1.2); L(st, htT, 1.6); L(bb, ht, 1.8); L(htT, ht, 1.8); poly([ht, [0.5, 0, 0.55], fa], 1.4);
+    L(htT, [0.5, 0, 0.94], 1.4); L([0.5, -0.21, 0.94], [0.5, 0.21, 0.94], 1.6);
+    for (const s of [-0.21, 0.21]) poly([[0.5, s, 0.94], [0.58, s, 0.93], [0.63, s, 0.88], [0.62, s, 0.8], [0.56, s, 0.76], [0.5, s, 0.77]], 1.4);
+    if (!simple) ring(bb, [1, 0, 0], [0, 0, 1], 0.1, 0.1, 16, 1);
+    L([-0.22, 0, 0.87], [-0.04, 0, 0.88], 2); L(st, [-0.14, 0, 0.87], 1.2);
+    const hip = [-0.12, 0, 0.97], mid = [0.12, 0, 1.24], sh = [0.37, 0, 1.33];
+    tube(hip, mid, 0.13, 0.15, 3, 8, 0.85); tube(mid, sh, 0.15, 0.17, 3, 8, 0.75); L([sh[0], -0.2, sh[2]], [sh[0], 0.2, sh[2]], 1.2);
+    tube([0.42, 0, 1.37], [0.5, 0, 1.45], 0.05, 0.05, 1, 4);
+    const hc = [0.58, 0, 1.52];
+    for (const [du, k2] of (simple ? [[0.02, 1]] : [[-0.05, 0.85], [0.02, 1], [0.08, 0.75], [0.12, 0.4]])) ring([hc[0], 0, hc[2] + du], [1, 0, 0], [0, 1, 0], 0.17 * k2, 0.12 * k2, 14, 0.9);
+    if (!simple) { for (let k = 0; k < 4; k++) { const s = (k - 1.5) * 0.05; poly([[hc[0] - 0.17, s, hc[2] - 0.02], [hc[0] - 0.08, s, hc[2] + 0.11], [hc[0] + 0.06, s, hc[2] + 0.12], [hc[0] + 0.16, s, hc[2] - 0.03]], 0.8); }
+      L([hc[0] + 0.1, -0.08, hc[2] - 0.08], [hc[0] + 0.1, 0.08, hc[2] - 0.08], 1.1); }
+    for (const s of [-0.19, 0.19]) { const el = [0.45, s * 1.05, 1.12], hand = [0.6, s, 0.93];
+      tube([sh[0], s, sh[2]], el, 0.055, 0.045, 2, 5); tube(el, hand, 0.045, 0.035, 2, 5); }
+    for (const [s, ph] of [[-0.11, rot], [0.11, rot + Math.PI]]) {
+      const pd = [bb[0] + Math.cos(ph) * 0.17, s, bb[2] + Math.sin(ph) * 0.17], hp = [hip[0], s, hip[2]];
+      L([bb[0], s * 0.6, bb[2]], pd, 1.4);
+      const dx = pd[0] - hp[0], du = pd[2] - hp[2], dl = Math.hypot(dx, du), k = Math.sqrt(Math.max(0, 0.46 ** 2 - (dl / 2) ** 2));
+      let nx = -du / dl, nu = dx / dl; if (nx < 0) { nx = -nx; nu = -nu; }
+      const knee = [(hp[0] + pd[0]) / 2 + nx * k, s, (hp[2] + pd[2]) / 2 + nu * k];
+      tube(hp, knee, 0.085, 0.06, 3, 6); tube(knee, [pd[0] - 0.03, s, pd[2] + 0.07], 0.06, 0.04, 3, 6);
+      poly([[pd[0] - 0.07, s, pd[2] + 0.06], [pd[0] + 0.12, s, pd[2] + 0.01], [pd[0] + 0.12, s, pd[2] - 0.02], [pd[0] - 0.07, s, pd[2] - 0.01], [pd[0] - 0.07, s, pd[2] + 0.06]], 1.2);
+    }
+  };
+  let gD = null;
+  if (ghostActive() && S.elapsed > 0) { gD = ghostDist(S.elapsed); if (S.loop) gD = gD % G.len; }
+  if (gD != null && gD > d + 3 && gD < d + 400) rider(gD, '#2bd3e9', V3.crank + 1, -1.2, V3.lod > 0 || gD - d > 50);
+  rider(d, '#ffffff', V3.crank, 0.4, false);
+  x.lineCap = 'round';
+  for (const [key, p] of batch) { const i = key.lastIndexOf('|'); x.strokeStyle = key.slice(0, i); x.lineWidth = +key.slice(i + 1); x.stroke(p); }
+  if (full) v3Hud(x, W, H, d);
+}
+function v3Hud(x, W, H, d) {
+  const LCD = '"Courier New", Courier, monospace', g = S.grade;
+  x.textBaseline = 'top'; x.textAlign = 'left';
+  x.fillStyle = '#fff'; x.font = `700 26px ${LCD}`; x.fillText(S.route.name.toUpperCase(), 34, 26);
+  x.fillStyle = '#9aa'; x.font = `600 22px ${LCD}`; x.fillText(`${(S.dist / 1000).toFixed(2)} / ${(S.route.len / 1000).toFixed(1)} KM`, 34, 58);
+  x.fillStyle = V3_GRADE(g); x.font = `700 64px ${LCD}`; x.fillText(`${g >= 0 ? '+' : ''}${g.toFixed(1)}%`, 30, 88);
+  if (ghostActive() && S.elapsed > 1) {                  // same colours as the badge in the main view
+    const gap = S.elapsed - ghostT(routeDist()), a = Math.abs(Math.round(gap)), behind = gap > 0;
+    x.textAlign = 'right'; x.fillStyle = behind ? '#ff8a80' : '#5ee39a'; x.font = `700 56px ${LCD}`;
+    x.fillText(`${behind ? '+' : '−'}${Math.floor(a / 60)}:${String(a % 60).padStart(2, '0')}`, W - 34, 26);
+    x.font = `600 22px ${LCD}`; x.fillText(`${behind ? 'BEHIND' : 'AHEAD OF'} GHOST · ${ghostTag().toUpperCase()}`, W - 34, 88); x.textAlign = 'left';
+  }
+  const y0 = H - 128, gr = GEARS[S.gear], avgV = S.elapsed > 0 ? (S.dist / S.elapsed * 3.6).toFixed(1) : '–';
+  const items = [['POWER', String(Math.round(S.power)), 'W', `AVG ${avgPower() ?? '–'}`], ['CADENCE', String(Math.round(S.cad)), 'RPM', S.agg.cn ? `AVG ${Math.round(S.agg.c / S.agg.cn)}` : ''],
+    ['SPEED', (S.speed * 3.6).toFixed(1), 'KM/H', `AVG ${avgV}`], ['HEART', S.hr ? String(S.hr) : '–', 'BPM', avgHr() ? `AVG ${avgHr()}` : ''],
+    ['TIME', fmtTime(S.elapsed), '', ''], ['GEAR', String(S.gear + 1), '', `${gr.ring}×${gr.cog} · ${BIKES[S.bike].short.toUpperCase()}`]];
+  x.fillStyle = 'rgba(0,0,0,.72)'; x.fillRect(0, y0, W, 128);
+  x.strokeStyle = '#ffffff55'; x.lineWidth = 1; x.beginPath(); x.moveTo(0, y0); x.lineTo(W, y0); x.stroke();
+  const cw = (W - 40) / items.length, big = Math.min(50, cw / 4.2);
+  items.forEach(([k, v, u, a], i) => { const X = 28 + i * cw;
+    if (i) { x.strokeStyle = '#ffffff33'; x.beginPath(); x.moveTo(X - 12, y0 + 18); x.lineTo(X - 12, y0 + 110); x.stroke(); }
+    x.fillStyle = '#8f99a3'; x.font = `600 16px ${LCD}`; x.fillText(k, X, y0 + 16);
+    x.fillStyle = k === 'GEAR' ? '#f2b33c' : '#fff'; x.font = `700 ${big}px ${LCD}`; x.fillText(v, X, y0 + 38);
+    const vw = x.measureText(v).width; x.fillStyle = '#8f99a3'; x.font = `600 16px ${LCD}`; x.fillText(u, X + vw + 6, y0 + 66); x.fillText(a, X, y0 + 96); });
+  x.fillStyle = '#e02020'; x.fillRect(0, H * 0.3, 6, H * 0.35); x.fillRect(W - 6, H * 0.3, 6, H * 0.35);
+}
+// loop: ≤ 30 fps (20 fps when thinned); wheels turn at a steady rate while moving, cranks follow the cadence
+function v3Loop(now) {
+  requestAnimationFrame(v3Loop);
+  const on = S.route && (V3.full || V3.mode === '3d') && document.visibilityState === 'visible';
+  if (!on) { V3.last = now; return; }
+  const minDt = V3.lod ? 50 : 33; if (now - V3.last < minDt) return;
+  const dt = Math.min(0.2, (now - V3.last) / 1000); V3.last = now;
+  if (S.speed > 0.3) V3.wheel += 6 * dt;
+  V3.crank += 2 * Math.PI * (S.cad || 0) / 60 * dt;
+  const t0 = performance.now();
+  try { v3Draw(V3.full ? $('cv3dFull') : $('cv3d'), V3.full); } catch (e) { log('3D: ' + errText(e)); V3.mode = 'map'; v3Ui(); return; }
+  const ms = performance.now() - t0; V3.ms += ms; V3.n++;
+  if (V3.n >= 60) { const avg = V3.ms / V3.n;
+    if (avg > 20 && V3.lod === 0) { V3.lod = 1; log(`3D: ${avg.toFixed(1)} ms/frame – lighter drawing, 20 fps`); }
+    else if (avg < 8 && V3.lod === 1) V3.lod = 0;
+    if (now - V3.logAt > 60000) { V3.logAt = now; log(`3D: ${avg.toFixed(1)} ms/frame${V3.lod ? ' (light)' : ''}`); }
+    V3.ms = 0; V3.n = 0; }
+}
+requestAnimationFrame(v3Loop);
+function v3Ui() {
+  for (const b of document.querySelectorAll('#viewSeg button')) b.classList.toggle('on', b.dataset.v === V3.mode);
+  $('cv3d').style.display = V3.mode === '3d' ? 'block' : 'none';
+  if (V3.mode !== '3d') { S.mapZoom = V3.mode === 'zoom'; lastDraw = 0; drawRoute(); }
+  $('v3Full').classList.toggle('show', V3.full);
+  try { localStorage.setItem('polku_view', V3.mode); } catch {}
+}
+for (const b of document.querySelectorAll('#viewSeg button')) b.onclick = e => { e.stopPropagation(); V3.mode = b.dataset.v; v3Ui(); };
+$('btn3dFull').onclick = e => { e.stopPropagation(); V3.full = true; v3Ui(); };
+$('btn3dExit').onclick = () => { V3.full = false; v3Ui(); };
+try { const v = localStorage.getItem('polku_view'); if (v === 'zoom' || v === '3d') V3.mode = v; } catch {}
+setTimeout(v3Ui, 0);
 
 // ---------- Menu ----------
 const setMenu = open => { document.body.classList.toggle('menuOpen', open); };
