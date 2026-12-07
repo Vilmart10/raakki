@@ -87,7 +87,7 @@
   .v3Full.show { display:block; }
   .v3Full canvas { position:absolute; inset:0; width:100%; height:100%; display:block; }
   .btn3dExit { position:absolute; top:22px; left:50%; transform:translateX(-50%); z-index:2; background:transparent; color:#fff; border:1.5px solid #ffffff88;
-    border-radius:0; font:600 18px "Courier New", monospace; padding:8px 18px; }
+    border-radius:10px; font-size:17px; font-weight:600; padding:8px 18px; }
   .ghostBadge { position:absolute; top:8px; right:12px; z-index:4; padding:4px 10px; border-radius:8px; font-weight:700; font-size:30px;
     background:#0b2b33; color:#7fe3f2; border:1px solid #2bb3c9; }
   .ghostBadge.ahead { background:#0f3320; color:#8ff0b5; border-color:#5cc28a; }
@@ -272,7 +272,7 @@
 
 <script>
 'use strict';
-const VERSION = 'v0.37';
+const VERSION = 'v0.38';
 document.getElementById('ver').textContent = VERSION;
 document.title = 'RÄÄKKI ' + VERSION;
 // ---------- UUIDs (Bluetooth SIG) ----------
@@ -530,10 +530,10 @@ function shift(d) {
 const DT = 0.25;
 function tick() {
   if (S.demo) {
-    // Demo rider: effort set by the hill (≈190 W on the flat, more uphill, less downhill),
+    // Demo rider: effort set by the hill (≈120 W on the flat, more uphill, less downhill),
     // cadence follows from speed and the chosen gear – like a real rider who cannot spin any gear at 90 rpm.
     const t = performance.now() / 1000;
-    const effort = Math.max(60, Math.min(300, 190 + 12 * S.grade + 15 * Math.sin(t / 11)));
+    const effort = Math.max(50, Math.min(260, 120 + 10 * S.grade + 12 * Math.sin(t / 11)));
     const ratio = S.mode === 'sim' ? realRatio() : RATIOS[S.gear];
     const cadFromSpeed = S.speed / (ratio * WHEEL) * 60;
     S.cad = Math.max(0, Math.min(115, cadFromSpeed + (Math.random() - .5) * 2));
@@ -1745,6 +1745,7 @@ const SV = { get: k => { try { return JSON.parse(localStorage.getItem('raakki_st
 // What's new, listed once in the Strava description of the first upload after an update (per iPad)
 const CHANGES = {
   'v0.37': ['3D route view in the map panel and full screen', 'Bigger ghost gap text'],
+  'v0.38': ['Smoother 3D road', 'Calmer demo rider'],
   'v0.36': ['Ghosts from all outdoor rides on every route', 'Strava sync for new outdoor rides and photos',
     'Ride snapshots with 5 layouts and the route location', 'Automatic finish card', 'Full backup and restore, multi-file import',
     'Gentler trainer calibration on rolling terrain'],
@@ -2131,7 +2132,7 @@ $('btnFinishClose').onclick = () => $('finishCard').classList.remove('show');
 // ================= 3D route view (wireframe, "Kraftwerk") — in the map panel or full screen =================
 // Trainer control has priority: drawing runs at most 30 times a second, only while the 3D view is shown,
 // and thins itself out when a frame takes too long. Lines are batched per colour into a few strokes.
-const V3 = { mode: 'map', full: false, last: 0, ms: 0, n: 0, lod: 0, wheel: 0, crank: 0, logAt: 0 };
+const V3 = { mode: 'map', full: false, last: 0, ms: 0, n: 0, lod: 0, wheel: 0, crank: 0, logAt: 0, d: null, g: null };
 const V3_GRADE = g => g <= 1 ? '#4f9be0' : g <= 4 ? '#f2cf3c' : g <= 8 ? '#f28c2e' : '#ff4a3d';
 const V3_Z = 2, V3_ROAD = 4, V3_NEAR = 0.3;
 function v3Prep(r) {                                   // smoothed centreline in local metres, once per route
@@ -2148,7 +2149,7 @@ function v3Draw(cv, full) {
   const cw = cv.clientWidth, ch = cv.clientHeight; if (!cw || !ch) return;
   if (cv.width !== Math.round(cw * dpr) || cv.height !== Math.round(ch * dpr)) { cv.width = Math.round(cw * dpr); cv.height = Math.round(ch * dpr); }
   const x = cv.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const W = cw, H = ch, d = routeDist(), WS = Math.max(0.45, Math.min(1, H / 800)) * 0.9;   // line width follows the view size
+  const W = cw, H = ch, d = V3.d ?? routeDist(), WS = Math.max(0.45, Math.min(1, H / 800)) * 0.9;   // line width follows the view size
   const at = dd => { const f = Math.max(0, Math.min(G.N - 1.001, dd / G.step)), i = Math.floor(f), t = f - i, a = G.S[i], b = G.S[i + 1];
     return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; };
   const head = dd => { const a = at(dd - 15), b = at(dd + 15); return Math.atan2(b[1] - a[1], b[0] - a[0]); };
@@ -2236,8 +2237,7 @@ function v3Draw(cv, full) {
       poly([[pd[0] - 0.07, s, pd[2] + 0.06], [pd[0] + 0.12, s, pd[2] + 0.01], [pd[0] + 0.12, s, pd[2] - 0.02], [pd[0] - 0.07, s, pd[2] - 0.01], [pd[0] - 0.07, s, pd[2] + 0.06]], 1.2);
     }
   };
-  let gD = null;
-  if (ghostActive() && S.elapsed > 0) { gD = ghostDist(S.elapsed); if (S.loop) gD = gD % G.len; }
+  const gD = V3.g;
   if (gD != null && gD > d + 3 && gD < d + 400) rider(gD, '#2bd3e9', V3.crank + 1, -1.2, V3.lod > 0 || gD - d > 50);
   rider(d, '#ffffff', V3.crank, 0.4, false);
   x.lineCap = 'round';
@@ -2245,21 +2245,21 @@ function v3Draw(cv, full) {
   if (full) v3Hud(x, W, H, d);
 }
 function v3Hud(x, W, H, d) {
-  const LCD = '"Courier New", Courier, monospace', g = S.grade;
+  const LCD = getComputedStyle(document.body).fontFamily, g = S.grade;
   x.textBaseline = 'top'; x.textAlign = 'left';
-  x.fillStyle = '#fff'; x.font = `700 26px ${LCD}`; x.fillText(S.route.name.toUpperCase(), 34, 26);
-  x.fillStyle = '#9aa'; x.font = `600 22px ${LCD}`; x.fillText(`${(S.dist / 1000).toFixed(2)} / ${(S.route.len / 1000).toFixed(1)} KM`, 34, 58);
+  x.fillStyle = '#fff'; x.font = `700 26px ${LCD}`; x.fillText(S.route.name, 34, 26);
+  x.fillStyle = '#9aa'; x.font = `600 22px ${LCD}`; x.fillText(`${(S.dist / 1000).toFixed(2)} / ${(S.route.len / 1000).toFixed(1)} km`, 34, 58);
   x.fillStyle = V3_GRADE(g); x.font = `700 64px ${LCD}`; x.fillText(`${g >= 0 ? '+' : ''}${g.toFixed(1)}%`, 30, 88);
   if (ghostActive() && S.elapsed > 1) {                  // same colours as the badge in the main view
     const gap = S.elapsed - ghostT(routeDist()), a = Math.abs(Math.round(gap)), behind = gap > 0;
     x.textAlign = 'right'; x.fillStyle = behind ? '#ff8a80' : '#5ee39a'; x.font = `700 56px ${LCD}`;
     x.fillText(`${behind ? '+' : '−'}${Math.floor(a / 60)}:${String(a % 60).padStart(2, '0')}`, W - 34, 26);
-    x.font = `600 22px ${LCD}`; x.fillText(`${behind ? 'BEHIND' : 'AHEAD OF'} GHOST · ${ghostTag().toUpperCase()}`, W - 34, 88); x.textAlign = 'left';
+    x.font = `600 22px ${LCD}`; x.fillText(`${behind ? 'behind' : 'ahead of'} ghost (${ghostTag()})`, W - 34, 88); x.textAlign = 'left';
   }
   const y0 = H - 128, gr = GEARS[S.gear], avgV = S.elapsed > 0 ? (S.dist / S.elapsed * 3.6).toFixed(1) : '–';
-  const items = [['POWER', String(Math.round(S.power)), 'W', `AVG ${avgPower() ?? '–'}`], ['CADENCE', String(Math.round(S.cad)), 'RPM', S.agg.cn ? `AVG ${Math.round(S.agg.c / S.agg.cn)}` : ''],
-    ['SPEED', (S.speed * 3.6).toFixed(1), 'KM/H', `AVG ${avgV}`], ['HEART', S.hr ? String(S.hr) : '–', 'BPM', avgHr() ? `AVG ${avgHr()}` : ''],
-    ['TIME', fmtTime(S.elapsed), '', ''], ['GEAR', String(S.gear + 1), '', `${gr.ring}×${gr.cog} · ${BIKES[S.bike].short.toUpperCase()}`]];
+  const items = [['POWER', String(Math.round(S.power)), 'W', `avg ${avgPower() ?? '–'}`], ['CADENCE', String(Math.round(S.cad)), 'rpm', S.agg.cn ? `avg ${Math.round(S.agg.c / S.agg.cn)}` : ''],
+    ['SPEED', (S.speed * 3.6).toFixed(1), 'km/h', `avg ${avgV}`], ['HEART', S.hr ? String(S.hr) : '–', 'bpm', avgHr() ? `avg ${avgHr()}` : ''],
+    ['TIME', fmtTime(S.elapsed), '', ''], ['GEAR', String(S.gear + 1), '', `${gr.ring}×${gr.cog} · ${BIKES[S.bike].short}`]];
   x.fillStyle = 'rgba(0,0,0,.72)'; x.fillRect(0, y0, W, 128);
   x.strokeStyle = '#ffffff55'; x.lineWidth = 1; x.beginPath(); x.moveTo(0, y0); x.lineTo(W, y0); x.stroke();
   const cw = (W - 40) / items.length, big = Math.min(50, cw / 4.2);
@@ -2278,6 +2278,13 @@ function v3Loop(now) {
   const minDt = V3.lod ? 50 : 33; if (now - V3.last < minDt) return;
   const dt = Math.min(0.2, (now - V3.last) / 1000); V3.last = now;
   if (S.speed > 0.3) V3.wheel += 6 * dt;
+  // positions move every frame (the ride model updates 4 times a second): run ahead at the current speed and
+  // pull gently towards the true value, so the road glides instead of stepping
+  const rd = routeDist();
+  if (V3.d == null || Math.abs(rd - V3.d) > 30) V3.d = rd;
+  else { V3.d += S.speed * dt; V3.d += (rd - V3.d) * Math.min(1, dt * 3); }
+  let gd = null; if (ghostActive() && S.elapsed > 0) { gd = ghostDist(S.elapsed); if (S.loop) gd = gd % S.route.len; }
+  if (gd == null) V3.g = null; else if (V3.g == null || Math.abs(gd - V3.g) > 30) V3.g = gd; else V3.g += (gd - V3.g) * Math.min(1, dt * 4);
   V3.crank += 2 * Math.PI * (S.cad || 0) / 60 * dt;
   const t0 = performance.now();
   try { v3Draw(V3.full ? $('cv3dFull') : $('cv3d'), V3.full); } catch (e) { log('3D: ' + errText(e)); V3.mode = 'map'; v3Ui(); return; }
