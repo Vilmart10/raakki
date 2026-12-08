@@ -85,6 +85,8 @@
   .btn3dFull { position:absolute; top:8px; right:8px; z-index:3; padding:4px 9px; font-size:16px; background:#1e2126; color:#eee; border:1px solid #50555c; border-radius:8px; }
   .v3Full { position:fixed; inset:0; z-index:70; background:#000; display:none; }
   .v3Full.show { display:block; }
+  .v3Full .photoPop.inFull { inset:auto; left:20px; bottom:148px; z-index:3; width:min(38vw, calc((100vh - 330px) * 1.5)); aspect-ratio:3/2; border:1.5px solid #ffffff55; border-radius:12px; }
+  .v3Full .photoPop.inFull .photoCap { font-size:13px; padding:8px 12px; }
   .v3Full canvas { position:absolute; inset:0; width:100%; height:100%; display:block; }
   .btn3dExit { position:absolute; top:22px; left:50%; transform:translateX(-50%); z-index:2; background:transparent; color:#fff; border:1.5px solid #ffffff88;
     border-radius:10px; font-size:17px; font-weight:600; padding:8px 18px; }
@@ -100,7 +102,7 @@
   .photoPop #photoBg { object-fit:cover; filter:blur(24px) brightness(.55); transform:scale(1.1); }
   .photoCap { position:absolute; left:0; right:0; bottom:0; padding:10px 14px; font-size:14px; color:#fff; background:linear-gradient(transparent,#000c); }
   .photoClose { position:absolute; top:8px; right:8px; z-index:2; padding:6px 12px; background:#0009; border-color:#fff3; }
-  .lightbox { display:none; position:fixed; inset:0; z-index:20; background:#000; cursor:zoom-out; }
+  .lightbox { display:none; position:fixed; inset:0; z-index:80; background:#000; cursor:zoom-out; }
   .lightbox.show { display:block; }
   .lightbox img { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
   .photoPop { cursor:zoom-in; }
@@ -272,7 +274,7 @@
 
 <script>
 'use strict';
-const VERSION = 'v0.40';
+const VERSION = 'v0.41';
 document.getElementById('ver').textContent = VERSION;
 document.title = 'RÄÄKKI ' + VERSION;
 // ---------- UUIDs (Bluetooth SIG) ----------
@@ -761,7 +763,9 @@ $('btnClear').onclick = () => {
 };
 try { const old = JSON.parse(localStorage.getItem('polku_samples') || '[]');
   const last = old.length && Date.parse(old[old.length - 1].t);
-  if (last && Date.now() - last < 15 * 60 * 1000) {
+  const l0 = old.length ? old[old.length - 1] : {};
+  // demo rides are never restored; a real ride is restored only when the rider says so
+  if (last && Date.now() - last < 15 * 60 * 1000 && !l0.demo && confirm(`Continue the interrupted ride (${((+(l0.dm ?? l0.d) || 0) / 1000).toFixed(2)} km)?`)) {
     S.samples = old; const l = old[old.length - 1];
     S.dist = +(l.dm ?? l.d) || 0; S.elapsed = +l.el || old.length;           // continue where the ride stopped
     S.energy = old.reduce((e, r) => e + (+r.p || 0), 0); aggReset();
@@ -958,7 +962,7 @@ const interp = (arr, x) => { const i = Math.floor(x), t = x - i; return i + 1 < 
 function updateRouteGrade() {
   if (!S.route) return;
   const lap = Math.floor(S.dist / S.route.len) + 1;
-  if (S.loop && lap !== S.lap) { if (S.lap) { log(`Lap ${lap} starts`); setStatus(`Lap ${lap}`);
+  if (S.loop && lap !== S.lap) { if (S.lap) { setStatus(`Lap ${lap} starts`);
     if (lap === 2 && S.samples.length > 60) setTimeout(() => showFinishCard(), 1500); } S.lap = lap; }
   const done = !S.loop && S.dist >= S.route.len;
   const g = done ? 0 : Math.round(interp(S.route.grade, routeIndex()) * 10) / 10;
@@ -1748,6 +1752,7 @@ const SV = { get: k => { try { return JSON.parse(localStorage.getItem('raakki_st
     try { localStorage.setItem('raakki_strava', JSON.stringify(c)); } catch {} } };
 // What's new, listed once in the Strava description of the first upload after an update (per iPad)
 const CHANGES = {
+  'v0.41': ['Route photos also in the fullscreen 3D view (lower left)', 'Road no longer disappears when the camera pulls back for a ghost behind', 'Interrupted ride: asks before continuing; demo rides are not restored'],
   'v0.37': ['3D route view in the map panel and full screen', 'Bigger ghost gap text'],
   'v0.38': ['Smoother 3D road', 'Demo rider races the ghost'],
   'v0.40': ['Ghost visible just behind and alongside in 3D'],
@@ -2188,7 +2193,7 @@ function v3Draw(cv, full) {
   // road: grade-coloured surface, edges, white ties every 10 m, posts every 50 m; far part fades (lighter when thinned)
   const far = Math.min(G.len, d + (V3.lod ? 350 : 600)), minZ = G.minZ * V3_Z - 6;
   const edge = (dd, s) => { const c = at(dd), h = head(dd); return [c[0] - Math.sin(h) * s, c[1] + Math.cos(h) * s, c[2] * V3_Z]; };
-  for (let dd = Math.floor((d - 20) / 10) * 10; dd < far; dd += 10) {
+  for (let dd = Math.max(0, Math.floor((Math.min(d, dc) - 20) / 10) * 10); dd < far; dd += 10) {
     const fade = Math.max(0.18, 1 - (dd - d) / 650), fq = Math.round(fade * 10) / 10, col = V3_GRADE(grade(Math.round(dd / G.step)));
     const L0 = edge(dd, V3_ROAD / 2), R0 = edge(dd, -V3_ROAD / 2), L1 = edge(dd + 10, V3_ROAD / 2), R1 = edge(dd + 10, -V3_ROAD / 2);
     fill([L0, L1, R1, R0], col, fq * 0.55);
@@ -2315,6 +2320,9 @@ function v3Ui() {
   $('cv3d').style.display = V3.mode === '3d' ? 'block' : 'none';
   if (V3.mode !== '3d') { S.mapZoom = V3.mode === 'zoom'; lastDraw = 0; drawRoute(); }
   $('v3Full').classList.toggle('show', V3.full);
+  const pp = $('photoPop'), home = $('routePanel'), want = V3.full ? $('v3Full') : home;   // route photos follow the view: lower-left corner in fullscreen
+  if (pp.parentNode !== want) { if (V3.full) want.appendChild(pp); else home.insertBefore(pp, home.children[1]); }
+  pp.classList.toggle('inFull', V3.full);
   try { localStorage.setItem('polku_view', V3.mode); } catch {}
 }
 for (const b of document.querySelectorAll('#viewSeg button')) b.onclick = e => { e.stopPropagation(); V3.mode = b.dataset.v; v3Ui(); };
