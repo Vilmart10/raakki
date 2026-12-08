@@ -238,6 +238,7 @@
 <h3>Ghost rider</h3>
 <div class="settings">
   <label>Ghost <select id="selGhost"><option value="off">No ghost</option><option value="best">Best of all time</option><option value="30d">Best of last 30 days</option></select></label>
+  <label><input type="checkbox" id="chkSound"> Bell when a ghost comes from behind</label>
   <label>Rides <select id="selGhostSrc"><option value="raakki">RÄÄKKI rides only</option><option value="all">All, incl. outdoor rides</option></select></label>
   <span id="ghostInfo"></span>
 </div>
@@ -276,7 +277,7 @@
 
 <script>
 'use strict';
-const VERSION = 'v0.43';
+const VERSION = 'v0.44';
 document.getElementById('ver').textContent = VERSION;
 document.title = 'RÄÄKKI ' + VERSION;
 // ---------- UUIDs (Bluetooth SIG) ----------
@@ -587,6 +588,7 @@ function tick() {
     }
   }
   pushTarget();
+  bellCheck();
   if (S.mode === 'vsim' && S.running && Math.floor(S.elapsed) % 30 === 0 && Math.floor(S.elapsed) !== Math.floor(S.elapsed - DT)) {
     const p = vsimParams(); log(`k=${S.k.toFixed(2)} grade=${p.gradeT}% Cw=${p.cw}`);
   }
@@ -1795,6 +1797,7 @@ const SV = { get: k => { try { return JSON.parse(localStorage.getItem('raakki_st
     try { localStorage.setItem('raakki_strava', JSON.stringify(c)); } catch {} } };
 // What's new, listed once in the Strava description of the first upload after an update (per iPad)
 const CHANGES = {
+  'v0.44': ['📷 takes a picture of exactly what is on the screen, in every view', 'Bike bell when a ghost comes up from behind (Ghost rider settings)'],
   'v0.43': ['📷 button in the full screen 3D view: a picture of exactly what is on the screen', 'Automatic weight: finds the weight also in longer texts, logs why when it does not', 'Clear photo library button removed'],
   'v0.42': ['Loop rides: the record ghost starts again every lap', 'From lap 2 your previous lap rides along in orange, with its own gap', 'The log survives a page reload'],
   'v0.41': ['Route photos also in the fullscreen 3D view (lower left)', 'Road no longer disappears when the camera pulls back for a ghost behind', 'Interrupted ride: asks before continuing; demo rides are not restored'],
@@ -1992,29 +1995,8 @@ setInterval(showK, 5000); setTimeout(showK, 0);
 
 // ================= 📷 ride snapshot: 1920×1080 JPEG with the route location in EXIF =================
 // The layout follows the moment: finish card, route photo (within 300 m), ghost duel (< 30 s), climb, or the basic view.
-const SNAP_PHOTO_M = 300, SNAP_GHOST_S = 30, SNAP_CLIMB = 3;
-function snapContext(force) {
-  if (force) return typeof force === 'object' ? force : { kind: force };
-  if (!S.route) return { kind: 'default' };
-  if (S.routeDone) return { kind: 'finish' };
-  const rd = routeDist();
-  const ph = S.photos.filter(p => p.src.startsWith('data:') && Math.abs(p.d - rd) <= SNAP_PHOTO_M).sort((a, b) => Math.abs(a.d - rd) - Math.abs(b.d - rd))[0];
-  if (ph) return { kind: 'photo', photo: ph };
-  if (ghostActive() && lapEl() > 30) { const gap = lapEl() - ghostT(rd); if (Math.abs(gap) < SNAP_GHOST_S) return { kind: 'ghost', gap }; }
-  const c = climbAt(rd); if (c) return { kind: 'climb', climb: c };
-  return { kind: 'default' };
-}
-function climbAt(rd) {                      // the climb around this spot: grade over 1.5 %, ≥ 300 m, avg ≥ 3 %
-  const r = S.route, n = r.alt.length, i = Math.round(rd / r.step), w = Math.round(50 / r.step);
-  const g = j => { const a = Math.max(0, j - w), b = Math.min(n - 1, j + w); return b > a ? (r.alt[b] - r.alt[a]) / ((b - a) * r.step) * 100 : 0; };
-  if (g(i) < 1.5) return null;
-  let a = i, b = i; while (a > 0 && g(a - 1) >= 1.5) a--; while (b < n - 1 && g(b + 1) >= 1.5) b++;
-  const len = (b - a) * r.step, rise = r.alt[b] - r.alt[a];
-  return len >= 300 && rise / len * 100 >= SNAP_CLIMB ? { d0: a * r.step, d1: b * r.step, len, rise, avg: rise / len * 100 } : null;
-}
-const loadImg = src => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
-async function rideSnapshot(force) {
-  const ctx = snapContext(force), R = S.route, W = 1920, H = 1080;
+async function rideSnapshot() {                // the finish card
+  const ctx = { kind: 'finish' }, R = S.route, W = 1920, H = 1080;
   const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d');
   const F = '-apple-system, "Helvetica Neue", Arial, sans-serif';
   const C = { bg: '#0d0f12', tile: '#181b20', dim: '#8a929c', txt: '#eceae6', acc: '#f0b33c', ghost: '#2bb3c9', ok: '#3ecf8e', bad: '#ff6b5e' };
@@ -2067,44 +2049,7 @@ async function rideSnapshot(force) {
   };
   const bg = () => { x.fillStyle = C.bg; x.fillRect(0, 0, W, H); };
   const k = ctx.kind;
-  if (!R) {
-    bg(); header('Free ride'); statRow(40, 100, W - 80, core().concat([['Cadence', Math.round(S.cad), `rpm · avg ${avgC}`]]), 60);
-  } else if (k === 'photo') {
-    const img = await loadImg(ctx.photo.src); bg();
-    const s = Math.max(W / img.width, H / img.height), dw = img.width * s, dh = img.height * s; x.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
-    let g = x.createLinearGradient(0, 0, 0, 200); g.addColorStop(0, 'rgba(0,0,0,.75)'); g.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = g; x.fillRect(0, 0, W, 200);
-    g = x.createLinearGradient(0, H - 380, 0, H); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.85)'); x.fillStyle = g; x.fillRect(0, H - 380, W, 380);
-    header(R.name);
-    const cap = [ctx.photo.caption, ctx.photo.date].filter(Boolean).join(' · ');
-    if (cap) { x.fillStyle = 'rgba(255,255,255,.85)'; x.font = `italic 400 26px ${F}`; x.textBaseline = 'alphabetic'; x.fillText(cap, 40, H - 210); }
-    const it = core(), tw = (W - 80) / it.length; it.forEach(([a, v, u], i) => stat(40 + i * tw, H - 160, a, v, u, 64));
-    x.fillStyle = 'rgba(13,15,18,.72)'; rr(W - 380, 110, 340, 260); x.fill(); drawMap(W - 380, 110, 340, 260, { lw: 3, dot: 8, photoD: ctx.photo.d });
-  } else if (k === 'climb') {
-    const cl = ctx.climb; bg(); header(R.name);
-    panel(40, 100, 1240, 940);
-    x.fillStyle = C.dim; x.font = `600 24px ${F}`; x.textBaseline = 'alphabetic';
-    x.fillText(`CLIMB · ${(cl.len / 1000).toFixed(1)} km · avg ${cl.avg.toFixed(1)} % · +${Math.round(cl.rise)} m`, 76, 150);
-    drawProfile(76, 190, 1168, 800, cl.d0 - 150, cl.d1 + 150, { byGrade: true, minSpan: 30 });
-    const done = Math.max(0, Math.min(100, Math.round((rd - cl.d0) / cl.len * 100)));
-    x.fillStyle = C.txt; x.font = `600 26px ${F}`; x.fillText(`${done} % done · ${Math.max(0, Math.round(cl.d1 - rd))} m to the top`, 76, 1015);
-    panel(1300, 100, 580, 330); stat(1336, 150, 'Grade now', S.grade.toFixed(1), '%', 150, gradeColor(S.grade));
-    panel(1300, 450, 285, 280); stat(1330, 500, 'Power', pw, 'W', 76);
-    panel(1595, 450, 285, 280); stat(1625, 500, 'Speed', (S.speed * 3.6).toFixed(1), 'km/h', 76);
-    panel(1300, 750, 285, 290); stat(1330, 800, 'Heart rate', hr, 'bpm', 76);
-    panel(1595, 750, 285, 290); stat(1625, 800, 'Cadence', Math.round(S.cad), 'rpm', 76);
-  } else if (k === 'ghost') {
-    const gD = ghostDist(lapEl()), gap = ctx.gap, g = S.ghost; bg(); header(R.name);
-    panel(40, 100, 1100, 940); drawMap(40, 100, 1100, 940, { ghostD: gD, dot: 14 });
-    panel(1160, 100, 720, 420); x.textBaseline = 'alphabetic';
-    x.fillStyle = C.dim; x.font = `600 24px ${F}`;
-    x.fillText(`GHOST · ${ghostTag().toUpperCase()} · ${g.source === 'raakki' ? 'RÄÄKKI' : 'OUTDOOR'} ${new Date(g.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`, 1196, 150);
-    x.fillStyle = gap > 0 ? C.bad : C.ok; x.font = `800 170px ${F}`; x.fillText(fmtGap(gap), 1196, 330);
-    x.fillStyle = C.txt; x.font = `600 44px ${F}`; x.fillText(gap > 0 ? 'behind the ghost' : 'ahead of the ghost', 1196, 400);
-    x.fillStyle = C.dim; x.font = `500 28px ${F}`; x.fillText(`${Math.round(Math.abs(gD - rd))} m`, 1196, 460);
-    panel(1160, 540, 720, 230); drawProfile(1190, 570, 660, 170, rd - 1500, rd + 1500, { ghostD: gD, minSpan: 20 });
-    panel(1160, 790, 350, 250); stat(1190, 840, 'Time', fmtTime(S.elapsed), '', 68);
-    panel(1530, 790, 350, 250); stat(1560, 840, 'Power', pw, `W · avg ${avgPower() ?? '–'}`, 68);
-  } else if (k === 'finish') {
+  if (k === 'finish') {
     const rk = await rideRank().catch(() => null);
     bg(); const gr = x.createLinearGradient(0, 0, W, H); gr.addColorStop(0, '#1a1508'); gr.addColorStop(1, C.bg); x.fillStyle = gr; x.fillRect(0, 0, W, H);
     header('Finished'); x.textBaseline = 'alphabetic';
@@ -2116,12 +2061,6 @@ async function rideSnapshot(force) {
     statRow(60, 760, 1060, [['Ascent', Math.round(asc), 'm'], ['Avg cadence', avgC, 'rpm'], ['Energy', Math.round(S.energy / 1000), 'kJ']], 70, 'rgba(255,255,255,.06)');
     panel(1160, 120, 720, 600, 'rgba(255,255,255,.05)'); drawMap(1160, 120, 720, 600, { all: true });
     panel(1160, 740, 720, 300, 'rgba(255,255,255,.05)'); drawProfile(1190, 770, 660, 240, 0, R.len, { all: true });
-  } else {
-    bg(); header(R.name);
-    statRow(40, 100, W - 80, [['Time', fmtTime(S.elapsed), ''], ['Distance', (S.dist / 1000).toFixed(1), 'km'], ['Avg power', avgPower() ?? '–', 'W'],
-      ['Avg speed', avgV, 'km/h'], ['Ascent', Math.round(asc), 'm'], ['Avg HR', avgHr() ?? '–', 'bpm']], 60);
-    panel(40, 290, 640, 750); drawMap(40, 290, 640, 750);
-    panel(700, 290, W - 740, 750); drawProfile(730, 330, W - 800, 680);
   }
   const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.9));
   const pos = R ? routePos() : null;
@@ -2171,13 +2110,13 @@ async function withExif(blob, { lat, lon, alt, when }) {
   return new Blob([jpg.slice(0, 2), app1, jpg.slice(2)], { type: 'image/jpeg' });
 }
 $('btnShot').onclick = async () => {
-  try { const f = await rideSnapshot(); if (await shareFile(f)) setStatus('Snapshot ready'); }
-  catch (e) { log('Snapshot: ' + errText(e)); setStatus('Snapshot failed'); }
+  try { setStatus('Taking a picture…'); const f = await viewShot(); if (await shareFile(f)) setStatus('Picture ready'); }
+  catch (e) { log('Picture: ' + errText(e)); setStatus('Picture failed'); }
 };
 // Finish card: made automatically when the route is completed, saved with one tap (iOS only allows saving from a tap)
 async function showFinishCard() {
   try {
-    const f = await rideSnapshot('finish'), url = URL.createObjectURL(f);
+    const f = await rideSnapshot(), url = URL.createObjectURL(f);
     $('finishImg').src = url; $('finishCard').classList.add('show');
     $('btnFinishSave').onclick = async () => { if (await shareFile(f)) { $('finishCard').classList.remove('show'); setStatus('Finish card saved'); } };
   } catch (e) { log('Finish card: ' + errText(e)); }
@@ -2400,12 +2339,66 @@ async function v3Shot() {
   const out = await withExif(blob, { lat: pos?.lat, lon: pos?.lon, alt: pos?.alt, when: new Date() });
   return new File([out], 'Raakki_' + (S.route ? S.route.name.replace(/\W+/g, '_') + '_' : '') + '3d_' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.jpg', { type: 'image/jpeg' });
 }
+// 📷 in the main view: the page exactly as it is on the screen (canvases included), drawn by a small library loaded on first use
+const SHOT_LIB = 'https://cdn.jsdelivr.net/npm/modern-screenshot@4.7.0/dist/index.js';
+let shotLib = null;
+const loadShotLib = () => shotLib || (shotLib = new Promise((ok, no) => {
+  const sc = document.createElement('script'); sc.src = SHOT_LIB;
+  sc.onload = () => window.modernScreenshot ? ok(window.modernScreenshot) : no(new Error('screenshot library missing'));
+  sc.onerror = () => { shotLib = null; no(new Error('could not load the screenshot library (offline?)')); };
+  document.head.appendChild(sc); }));
+async function viewShot() {
+  if (V3.full) return v3Shot();
+  const ms = await loadShotLib(), k = Math.min(2, window.devicePixelRatio || 1), W = innerWidth, H = innerHeight;
+  // the copy is made from the page's markup: write the current choices into it, so selects and boxes show what they show now
+  for (const sel of document.querySelectorAll('select')) for (const o of sel.options) o.toggleAttribute('selected', o.selected);
+  for (const i of document.querySelectorAll('input')) { if (i.type === 'checkbox' || i.type === 'radio') i.toggleAttribute('checked', i.checked); else i.setAttribute('value', i.value); }
+  const full = await ms.domToCanvas(document.body, { scale: k, backgroundColor: getComputedStyle(document.body).backgroundColor,
+  });
+  const c = document.createElement('canvas'); c.width = Math.round(W * k); c.height = Math.round(H * k);
+  c.getContext('2d').drawImage(full, scrollX * k, scrollY * k, W * k, H * k, 0, 0, W * k, H * k);   // just the part on the screen
+  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92)), pos = S.route ? routePos() : null;
+  const out = await withExif(blob, { lat: pos?.lat, lon: pos?.lon, alt: pos?.alt, when: new Date() });
+  return new File([out], 'Raakki_' + (S.route ? S.route.name.replace(/\W+/g, '_') + '_' : '') + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.jpg', { type: 'image/jpeg' });
+}
 $('btn3dShot').onclick = async () => {
   try { const f = await v3Shot(); if (await shareFile(f)) setStatus('Picture of the 3D view ready'); }
   catch (e) { log('3D picture: ' + errText(e)); setStatus('Picture failed'); }
 };
 try { const v = localStorage.getItem('polku_view'); if (v === 'zoom' || v === '3d') V3.mode = v; } catch {}
 setTimeout(v3Ui, 0);
+
+// ---------- Sounds: synthesised with Web Audio (no files); 'ambient' so music from other apps keeps playing ----------
+const SND = { on: true, ac: null, near: {} };
+try { SND.on = localStorage.getItem('raakki_sound') !== '0'; } catch {}
+$('chkSound').checked = SND.on;
+$('chkSound').onchange = e => { SND.on = e.target.checked; try { localStorage.setItem('raakki_sound', SND.on ? '1' : '0'); } catch {} if (SND.on) { audio(); bell(); } };
+function audio() {
+  if (!SND.ac) { try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch {}
+    SND.ac = new (window.AudioContext || window.webkitAudioContext)(); }
+  if (SND.ac.state === 'suspended') SND.ac.resume();
+  return SND.ac;
+}
+addEventListener('pointerdown', () => { if (SND.on && (!SND.ac || SND.ac.state !== 'running')) audio(); });   // iOS: sound starts only from a tap
+function bell(vol = 0.6) {                          // bicycle bell "kling-kling": two strikes of a few inharmonic partials
+  if (!SND.on) return; const ac = audio(), t0 = ac.currentTime + 0.02, out = ac.createGain(); out.gain.value = vol; out.connect(ac.destination);
+  for (const st of [0, 0.17]) for (const [f, a, dec] of [[2950, 1, 1.1], [4180, .55, .75], [5650, .35, .5], [7300, .2, .3], [1480, .2, .9]]) {
+    const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = f * (st ? 1.004 : 1);
+    g.gain.setValueAtTime(0, t0 + st); g.gain.linearRampToValueAtTime(a * .25, t0 + st + .004); g.gain.exponentialRampToValueAtTime(1e-4, t0 + st + dec);
+    o.connect(g); g.connect(out); o.start(t0 + st); o.stop(t0 + st + dec + .05);
+  }
+}
+// a ghost (record or my previous lap) closing in from 60 m behind rings once, before it comes into view; again only after it has dropped back
+function bellCheck() {
+  if (!SND.on || !S.running || !S.route || lapEl() < 10) return;
+  const rd = routeDist(), who = { ghost: ghostActive() ? ghostDist(lapEl()) : null, lap: prevDist() };
+  for (const [k, gd] of Object.entries(who)) {
+    const st = SND.near[k] || (SND.near[k] = { armed: true, last: null }); if (gd == null) { st.last = null; continue; }
+    const back = rd - gd, closing = st.last != null && back < st.last - 0.05; st.last = back;
+    if (back > 80 || back < -10) st.armed = true;
+    else if (st.armed && closing && back > 25 && back < 60) { st.armed = false; bell(); log(`Bell: ${k === 'ghost' ? 'ghost' : 'previous lap'} ${Math.round(back)} m behind`); }
+  }
+}
 
 // ---------- Menu ----------
 const setMenu = open => { document.body.classList.toggle('menuOpen', open); };
