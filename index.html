@@ -277,7 +277,7 @@
 
 <script>
 'use strict';
-const VERSION = 'v0.45';
+const VERSION = 'v0.46';
 document.getElementById('ver').textContent = VERSION;
 document.title = 'RÄÄKKI ' + VERSION;
 // ---------- UUIDs (Bluetooth SIG) ----------
@@ -1798,6 +1798,7 @@ const SV = { get: k => { try { return JSON.parse(localStorage.getItem('raakki_st
     try { localStorage.setItem('raakki_strava', JSON.stringify(c)); } catch {} } };
 // What's new, listed once in the Strava description of the first upload after an update (per iPad)
 const CHANGES = {
+  'v0.46': ['Passing a ghost: "Yeah!" (Jester voice) – being passed: "Oh no…" (Bad News voice)', 'Stronger climb sound: war drums and brass'],
   'v0.45': ['A truer bar-end bell; sounds for a new lap, passes, climbs and a lost Bluetooth connection', 'Photo markers along the road in the 3D view', 'Finish card no longer carries the location'],
   'v0.44': ['📷 takes a picture of exactly what is on the screen, in every view', 'Bike bell when a ghost comes up from behind (Ghost rider settings)'],
   'v0.43': ['📷 button in the full screen 3D view: a picture of exactly what is on the screen', 'Automatic weight: finds the weight also in longer texts, logs why when it does not', 'Clear photo library button removed'],
@@ -2393,7 +2394,16 @@ function audio() {
   if (SND.ac.state === 'suspended') SND.ac.resume();
   return SND.ac;
 }
-addEventListener('pointerdown', () => { if (SND.on && (!SND.ac || SND.ac.state !== 'running')) audio(); });   // iOS: sound starts only from a tap
+addEventListener('pointerdown', () => { if (SND.on && (!SND.ac || SND.ac.state !== 'running')) audio();
+  if (SND.on && !SND.spoke && window.speechSynthesis) { SND.spoke = true; const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } });   // iOS: sound and speech start only from a tap
+function say(text, { pitch = 1, rate = 1, voice } = {}) {
+  const sp = window.speechSynthesis; if (!sp || !window.SpeechSynthesisUtterance) return false;
+  const u = new SpeechSynthesisUtterance(text), vs = sp.getVoices();
+  u.voice = (voice && vs.find(v => voice.test(v.name) || voice.test(v.voiceURI))) ||
+    vs.find(v => /^en-(US|GB)/.test(v.lang) && /Samantha|Daniel|Karen|Alex/.test(v.name)) || vs.find(v => /^en/.test(v.lang)) || null;
+  u.lang = u.voice ? u.voice.lang : 'en-US'; u.pitch = pitch; u.rate = rate; u.volume = 1;
+  sp.cancel(); sp.speak(u); return true;
+}
 function btLost(what) { if (S.running && Date.now() > (SND.quietUntil || 0)) { sfx('alarm'); log(`Alarm: ${what} lost during the ride`); } }
 // small synth parts: struck modes (sine partials, two slightly detuned → the shimmer of real metal), noise clicks, tones
 function sndOut(vol) { const ac = audio(), g = ac.createGain(); g.gain.value = vol; g.connect(ac.destination); return [ac, g]; }
@@ -2413,6 +2423,16 @@ function tone(ac, o, f, t, dur, a, f2 = f, type = 'sine') {
   g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(a, t + .01); g.gain.setValueAtTime(a, t + dur * .6); g.gain.exponentialRampToValueAtTime(1e-4, t + dur);
   s.connect(g); g.connect(o); s.start(t); s.stop(t + dur + .05);
 }
+function saw(ac, o, f, t, dur, a, lp0, lp1) {     // brass-like: sawtooth through an opening low-pass
+  const s = ac.createOscillator(), fl = ac.createBiquadFilter(), g = ac.createGain(); s.type = 'sawtooth'; s.frequency.value = f; s.detune.value = (Math.random() - .5) * 12;
+  fl.type = 'lowpass'; fl.Q.value = 2; fl.frequency.setValueAtTime(lp0, t); fl.frequency.exponentialRampToValueAtTime(lp1, t + dur * .5);
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(a, t + .06); g.gain.setValueAtTime(a, t + dur * .7); g.gain.exponentialRampToValueAtTime(1e-4, t + dur);
+  s.connect(fl); fl.connect(g); g.connect(o); s.start(t); s.stop(t + dur + .05);
+}
+function drum(ac, o, t, a) {                       // low tom: falling sine and a short noise click
+  const s = ac.createOscillator(), g = ac.createGain(); s.frequency.setValueAtTime(110, t); s.frequency.exponentialRampToValueAtTime(42, t + .35);
+  g.gain.setValueAtTime(a, t); g.gain.exponentialRampToValueAtTime(1e-4, t + .5); s.connect(g); g.connect(o); s.start(t); s.stop(t + .55); noiseHit(ac, o, t, .03, 900, a * .5);
+}
 const SFX = {
   bell() {        // bar-end ping bell: a small steel cup flicked twice – bright strike, long shimmering ring
     const [ac, o] = sndOut(.55), t0 = ac.currentTime + .02;
@@ -2426,13 +2446,16 @@ const SFX = {
     const [ac, o] = sndOut(.6), t = ac.currentTime + .02;
     for (const [m, a, dec] of [[1, .3, 3.5], [2.01, .16, 2.6], [2.76, .12, 2], [3.42, .08, 1.4], [5.4, .04, .8]]) { partial(ac, o, 196 * m, a, t, dec, .03); partial(ac, o, 196 * m * 1.003, a * .5, t, dec * .9, .03); }
   },
-  pass(up) {      // rising pair: you passed; falling pair: you were passed
-    const [ac, o] = sndOut(.35), t = ac.currentTime + .02, [f1, f2] = up ? [660, 990] : [990, 660];
+  pass(up) {      // a shout from the iPad's own speech voice: a happy "Yeah!" when you pass, a resigned "Oh no…" when you are passed
+    // iPad novelty voices (names as iOS shows them in Finnish or English): Jester / "Narri" cheers, Bad News / "Huonoja uutisia" mourns
+    if (say(up ? 'Yeah!' : 'Oh no…', up ? { pitch: 1.5, rate: 1.15, voice: /Narri|Jester/i } : { pitch: 0.55, rate: 0.7, voice: /Huonoja uutisia|Bad ?News/i })) return;
+    const [ac, o] = sndOut(.35), t = ac.currentTime + .02, [f1, f2] = up ? [660, 990] : [990, 660];   // no speech: two tones
     tone(ac, o, f1, t, .13, .3); tone(ac, o, f2, t + .15, .2, .3);
   },
-  climb() {       // a climb begins: two low notes
-    const [ac, o] = sndOut(.5), t = ac.currentTime + .02;
-    tone(ac, o, 196, t, .22, .4, 196, 'triangle'); tone(ac, o, 147, t + .26, .32, .4, 147, 'triangle');
+  climb() {       // a climb begins: three low war drums, then a swelling brass chord
+    const [ac, o] = sndOut(.8), t = ac.currentTime + .02;
+    [0, .2, .4].forEach((d, i) => drum(ac, o, t + d, i === 2 ? .9 : .65));
+    for (const f of [73.4, 110, 146.8]) saw(ac, o, f, t + .55, 1.1, .09, 250, 1800);
   },
   alarm() {       // Bluetooth lost: three falling beeps, twice
     const [ac, o] = sndOut(.5), t = ac.currentTime + .02;
