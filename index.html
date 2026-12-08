@@ -238,7 +238,7 @@
 <h3>Ghost rider</h3>
 <div class="settings">
   <label>Ghost <select id="selGhost"><option value="off">No ghost</option><option value="best">Best of all time</option><option value="30d">Best of last 30 days</option></select></label>
-  <label><input type="checkbox" id="chkSound"> Bell when a ghost comes from behind</label>
+  <label><input type="checkbox" id="chkSound"> Sounds (bell, laps, passes, climbs, Bluetooth alerts)</label>
   <label>Rides <select id="selGhostSrc"><option value="raakki">RÄÄKKI rides only</option><option value="all">All, incl. outdoor rides</option></select></label>
   <span id="ghostInfo"></span>
 </div>
@@ -277,7 +277,7 @@
 
 <script>
 'use strict';
-const VERSION = 'v0.44';
+const VERSION = 'v0.45';
 document.getElementById('ver').textContent = VERSION;
 document.title = 'RÄÄKKI ' + VERSION;
 // ---------- UUIDs (Bluetooth SIG) ----------
@@ -404,7 +404,7 @@ async function connectTrainer() {
       step = 'device chooser';
       trainer = await navigator.bluetooth.requestDevice({ filters: [{ services: [FTMS] }] });
       trainer.addEventListener('gattserverdisconnected', () => {
-        S.connected = false; cpChar = null; cpBusy = false; updateDots(); setStatus('Trainer disconnected – tap Trainer to reconnect');
+        S.connected = false; cpChar = null; cpBusy = false; updateDots(); setStatus('Trainer disconnected – tap Trainer to reconnect'); btLost('trainer');
       });
     }
     setStatus('Connecting to ' + (trainer.name || 'trainer') + '…');
@@ -451,7 +451,7 @@ async function connectHr() {
       const dv = e.target.value; S.hr = (dv.getUint8(0) & 1) ? dv.getUint16(1, true) : dv.getUint8(1);
     });
     await ch.startNotifications();
-    hrDevice.addEventListener('gattserverdisconnected', () => { $('dotHr').classList.remove('ok'); });
+    hrDevice.addEventListener('gattserverdisconnected', () => { $('dotHr').classList.remove('ok'); btLost('heart rate strap'); });
     $('dotHr').classList.add('ok');
   } catch (e) { log('HR: ' + errText(e)); }
 }
@@ -588,7 +588,7 @@ function tick() {
     }
   }
   pushTarget();
-  bellCheck();
+  soundCheck();
   if (S.mode === 'vsim' && S.running && Math.floor(S.elapsed) % 30 === 0 && Math.floor(S.elapsed) !== Math.floor(S.elapsed - DT)) {
     const p = vsimParams(); log(`k=${S.k.toFixed(2)} grade=${p.gradeT}% Cw=${p.cw}`);
   }
@@ -977,7 +977,7 @@ const interp = (arr, x) => { const i = Math.floor(x), t = x - i; return i + 1 < 
 function updateRouteGrade() {
   if (!S.route) return;
   const lap = Math.floor(S.dist / S.route.len) + 1;
-  if (S.loop && lap !== S.lap) { if (S.lap) { setStatus(`Lap ${lap} starts`);
+  if (S.loop && lap !== S.lap) { if (S.lap) { setStatus(`Lap ${lap} starts`); sfx('gong');
     if (lap === 2 && S.samples.length > 60) setTimeout(() => showFinishCard(), 1500); } S.lap = lap; }
   const done = !S.loop && S.dist >= S.route.len;
   const g = done ? 0 : Math.round(interp(S.route.grade, routeIndex()) * 10) / 10;
@@ -1252,7 +1252,7 @@ async function connectClick() {
   try {
     if (!click) {
       click = await pickClick();
-      click.addEventListener('gattserverdisconnected', () => { $('dotClick').classList.remove('ok'); log('Click disconnected'); });
+      click.addEventListener('gattserverdisconnected', () => { $('dotClick').classList.remove('ok'); log('Click disconnected'); btLost('Click'); });
     }
     step = 'Click connection';
     const server = await click.gatt.connect();
@@ -1292,6 +1292,7 @@ $('btnClick').onclick = () => { if ($('dotClick').classList.contains('ok')) btDi
 // ---------- Releasing Bluetooth: tap a connected device, idle 5 min, or leave the app ----------
 // Otherwise the iPad keeps the Hub and the Click, and Zwift (or the other iPad) cannot control them.
 function btDisconnect(which, why) {
+  SND.quietUntil = Date.now() + 3000;                 // released on purpose: no alarm
   const dev = { trainer, hr: hrDevice, click }[which];
   try { if (dev && dev.gatt && dev.gatt.connected) dev.gatt.disconnect(); } catch {}
   if (which === 'trainer') { S.connected = false; cpChar = null; cpBusy = false; updateDots(); }
@@ -1797,6 +1798,7 @@ const SV = { get: k => { try { return JSON.parse(localStorage.getItem('raakki_st
     try { localStorage.setItem('raakki_strava', JSON.stringify(c)); } catch {} } };
 // What's new, listed once in the Strava description of the first upload after an update (per iPad)
 const CHANGES = {
+  'v0.45': ['A truer bar-end bell; sounds for a new lap, passes, climbs and a lost Bluetooth connection', 'Photo markers along the road in the 3D view', 'Finish card no longer carries the location'],
   'v0.44': ['📷 takes a picture of exactly what is on the screen, in every view', 'Bike bell when a ghost comes up from behind (Ghost rider settings)'],
   'v0.43': ['📷 button in the full screen 3D view: a picture of exactly what is on the screen', 'Automatic weight: finds the weight also in longer texts, logs why when it does not', 'Clear photo library button removed'],
   'v0.42': ['Loop rides: the record ghost starts again every lap', 'From lap 2 your previous lap rides along in orange, with its own gap', 'The log survives a page reload'],
@@ -2063,8 +2065,7 @@ async function rideSnapshot() {                // the finish card
     panel(1160, 740, 720, 300, 'rgba(255,255,255,.05)'); drawProfile(1190, 770, 660, 240, 0, R.len, { all: true });
   }
   const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.9));
-  const pos = R ? routePos() : null;
-  const out = await withExif(blob, { lat: pos?.lat, lon: pos?.lon, alt: pos?.alt, when: new Date() });
+  const out = await withExif(blob, { when: new Date() });    // no location: the finish card would show where the ride starts and ends
   const name = 'Raakki_' + (R ? R.name.replace(/\W+/g, '_') + '_' : '') + k + '_' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.jpg';
   return new File([out], name, { type: 'image/jpeg' });
 }
@@ -2185,6 +2186,19 @@ function v3Draw(cv, full) {
     line(L0, L1, ca, 2.4); line(R0, R1, ca, 2.4); line(L0, R0, '#ffffff' + Math.round(fq * 200).toString(16).padStart(2, '0'), 0.9);
     if (dd % 50 === 0) { line(L0, [L0[0], L0[1], minZ], '#ffffff70', 1); line(R0, [R0[0], R0[1], minZ], '#ffffff70', 1); }
     if (dd % 20 === 0) { const c = at(dd), e = at(dd + 6); line([c[0], c[1], c[2] * V3_Z + 0.02], [e[0], e[1], e[2] * V3_Z + 0.02], '#ffffff' + Math.round(fq * 255).toString(16).padStart(2, '0'), 1.1); }
+  }
+  // route photos ahead: a post with an amber picture frame (a little mountain and sun inside) on the far roadside, so a photo can be seen coming
+  for (const ph of S.photos) {
+    if (ph.d < d - 5) continue; if (ph.d > far) break;
+    const fade = Math.max(0.3, 1 - (ph.d - d) / 650), a2 = Math.round(fade * 255).toString(16).padStart(2, '0'), col = '#f0b33c' + a2;
+    const b = edge(ph.d, -(V3_ROAD / 2 + 0.9)), h = head(ph.d), sv = [-Math.sin(h), Math.cos(h)];
+    const P = (s, u) => [b[0] + sv[0] * s, b[1] + sv[1] * s, b[2] + u];        // s: across the road, u: up
+    line(P(0, 0), P(0, 2.2), col, 1.6);
+    const fw = 0.75, fb = 2.2, ft = 3.2;
+    fill([P(-fw, fb), P(fw, fb), P(fw, ft), P(-fw, ft)], '#f0b33c', fade * 0.18);
+    for (const [p1, p2] of [[P(-fw, fb), P(fw, fb)], [P(fw, fb), P(fw, ft)], [P(fw, ft), P(-fw, ft)], [P(-fw, ft), P(-fw, fb)]]) line(p1, p2, col, 1.6);
+    line(P(-0.6, 2.35), P(-0.15, 2.85), col, 1.1); line(P(-0.15, 2.85), P(0.1, 2.55), col, 1.1); line(P(0.1, 2.55), P(0.3, 2.75), col, 1.1); line(P(0.3, 2.75), P(0.6, 2.35), col, 1.1);
+    let pr = null; for (let k = 0; k <= 10; k++) { const t = k / 10 * Math.PI * 2, q = P(0.42 + Math.cos(t) * 0.12, 2.95 + Math.sin(t) * 0.12); if (pr) line(pr, q, col, 1); pr = q; }
   }
   // riders
   const rider = (dd, col, crank, lateral, simple) => {
@@ -2380,24 +2394,70 @@ function audio() {
   return SND.ac;
 }
 addEventListener('pointerdown', () => { if (SND.on && (!SND.ac || SND.ac.state !== 'running')) audio(); });   // iOS: sound starts only from a tap
-function bell(vol = 0.6) {                          // bicycle bell "kling-kling": two strikes of a few inharmonic partials
-  if (!SND.on) return; const ac = audio(), t0 = ac.currentTime + 0.02, out = ac.createGain(); out.gain.value = vol; out.connect(ac.destination);
-  for (const st of [0, 0.17]) for (const [f, a, dec] of [[2950, 1, 1.1], [4180, .55, .75], [5650, .35, .5], [7300, .2, .3], [1480, .2, .9]]) {
-    const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = f * (st ? 1.004 : 1);
-    g.gain.setValueAtTime(0, t0 + st); g.gain.linearRampToValueAtTime(a * .25, t0 + st + .004); g.gain.exponentialRampToValueAtTime(1e-4, t0 + st + dec);
-    o.connect(g); g.connect(out); o.start(t0 + st); o.stop(t0 + st + dec + .05);
-  }
+function btLost(what) { if (S.running && Date.now() > (SND.quietUntil || 0)) { sfx('alarm'); log(`Alarm: ${what} lost during the ride`); } }
+// small synth parts: struck modes (sine partials, two slightly detuned → the shimmer of real metal), noise clicks, tones
+function sndOut(vol) { const ac = audio(), g = ac.createGain(); g.gain.value = vol; g.connect(ac.destination); return [ac, g]; }
+function partial(ac, o, f, a, t, dec, att = .002) {
+  const s = ac.createOscillator(), g = ac.createGain(); s.frequency.value = f;
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(a, t + att); g.gain.exponentialRampToValueAtTime(1e-4, t + dec);
+  s.connect(g); g.connect(o); s.start(t); s.stop(t + dec + .05);
 }
-// a ghost (record or my previous lap) closing in from 60 m behind rings once, before it comes into view; again only after it has dropped back
-function bellCheck() {
-  if (!SND.on || !S.running || !S.route || lapEl() < 10) return;
-  const rd = routeDist(), who = { ghost: ghostActive() ? ghostDist(lapEl()) : null, lap: prevDist() };
-  for (const [k, gd] of Object.entries(who)) {
-    const st = SND.near[k] || (SND.near[k] = { armed: true, last: null }); if (gd == null) { st.last = null; continue; }
-    const back = rd - gd, closing = st.last != null && back < st.last - 0.05; st.last = back;
-    if (back > 80 || back < -10) st.armed = true;
-    else if (st.armed && closing && back > 25 && back < 60) { st.armed = false; bell(); log(`Bell: ${k === 'ghost' ? 'ghost' : 'previous lap'} ${Math.round(back)} m behind`); }
+function noiseHit(ac, o, t, dur, hp, a) {
+  const n = Math.ceil(ac.sampleRate * dur), b = ac.createBuffer(1, n, ac.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n) ** 2;
+  const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain(); f.type = 'highpass'; f.frequency.value = hp; g.gain.value = a;
+  s.buffer = b; s.connect(f); f.connect(g); g.connect(o); s.start(t);
+}
+function tone(ac, o, f, t, dur, a, f2 = f, type = 'sine') {
+  const s = ac.createOscillator(), g = ac.createGain(); s.type = type; s.frequency.setValueAtTime(f, t); s.frequency.exponentialRampToValueAtTime(f2, t + dur);
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(a, t + .01); g.gain.setValueAtTime(a, t + dur * .6); g.gain.exponentialRampToValueAtTime(1e-4, t + dur);
+  s.connect(g); g.connect(o); s.start(t); s.stop(t + dur + .05);
+}
+const SFX = {
+  bell() {        // bar-end ping bell: a small steel cup flicked twice – bright strike, long shimmering ring
+    const [ac, o] = sndOut(.55), t0 = ac.currentTime + .02;
+    for (const [st, v] of [[0, 1], [.32, .8]]) { const t = t0 + st;
+      noiseHit(ac, o, t, .006, 3500, .35 * v);
+      partial(ac, o, 3520, .22 * v, t, 2.2); partial(ac, o, 3526, .16 * v, t, 2.0);          // 6 Hz beating pair
+      partial(ac, o, 8460, .10 * v, t, .9); partial(ac, o, 8475, .06 * v, t, .8);
+      partial(ac, o, 13900, .04 * v, t, .35); partial(ac, o, 1730, .03 * v, t, 1.2); }
+  },
+  gong() {        // a new lap: low warm gong
+    const [ac, o] = sndOut(.6), t = ac.currentTime + .02;
+    for (const [m, a, dec] of [[1, .3, 3.5], [2.01, .16, 2.6], [2.76, .12, 2], [3.42, .08, 1.4], [5.4, .04, .8]]) { partial(ac, o, 196 * m, a, t, dec, .03); partial(ac, o, 196 * m * 1.003, a * .5, t, dec * .9, .03); }
+  },
+  pass(up) {      // rising pair: you passed; falling pair: you were passed
+    const [ac, o] = sndOut(.35), t = ac.currentTime + .02, [f1, f2] = up ? [660, 990] : [990, 660];
+    tone(ac, o, f1, t, .13, .3); tone(ac, o, f2, t + .15, .2, .3);
+  },
+  climb() {       // a climb begins: two low notes
+    const [ac, o] = sndOut(.5), t = ac.currentTime + .02;
+    tone(ac, o, 196, t, .22, .4, 196, 'triangle'); tone(ac, o, 147, t + .26, .32, .4, 147, 'triangle');
+  },
+  alarm() {       // Bluetooth lost: three falling beeps, twice
+    const [ac, o] = sndOut(.5), t = ac.currentTime + .02;
+    for (const r of [0, .8]) [880, 660, 440].forEach((f, i) => tone(ac, o, f, t + r + i * .2, .16, .3, f, 'square'));
   }
+};
+function sfx(name, ...a) { if (!SND.on) return; try { SFX[name](...a); } catch (e) { log('Sound: ' + errText(e)); } }
+const bell = () => sfx('bell');
+// checked every tick: ghosts closing in, passes, the start of a climb
+function soundCheck() {
+  if (!SND.on || !S.running || !S.route) return;
+  const rd = routeDist(), le = lapEl(), who = { ghost: ghostActive() && le > 5 ? ghostDist(le) : null, lap: le > 5 ? prevDist() : null };
+  for (const [k, gd] of Object.entries(who)) {
+    const st = SND.near[k] || (SND.near[k] = { armed: true, last: null, side: 0 }), name = k === 'ghost' ? 'ghost' : 'previous lap';
+    if (gd == null) { st.last = null; st.side = 0; continue; }
+    const back = rd - gd, closing = st.last != null && back < st.last - 0.05; st.last = back;   // back > 0: it is behind me
+    if (back > 80 || back < -10) st.armed = true;
+    else if (st.armed && closing && back > 25 && back < 60) { st.armed = false; sfx('bell'); log(`Bell: ${name} ${Math.round(back)} m behind`); }
+    const side = back > 1.5 ? 1 : back < -1.5 ? -1 : st.side;
+    if (st.side && side !== st.side) { sfx('pass', side > 0); log(side > 0 ? `Passed the ${name}` : `The ${name} passed`); }
+    st.side = side;
+  }
+  const r = S.route, at = d => interp(r.alt, Math.min(r.alt.length - 1, d / r.step)), ahead = (at(Math.min(r.len, rd + 300)) - at(rd)) / Math.max(50, Math.min(300, r.len - rd)) * 100;
+  if (ahead < 2) SND.climbArmed = true;
+  else if (SND.climbArmed !== false && ahead >= 4 && S.grade >= 3) { SND.climbArmed = false; sfx('climb'); log(`Climb begins: ${ahead.toFixed(1)} % over the next 300 m`); }
 }
 
 // ---------- Menu ----------
