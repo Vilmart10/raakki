@@ -90,6 +90,7 @@
   .v3Full canvas { position:absolute; inset:0; width:100%; height:100%; display:block; }
   .btn3dExit { position:absolute; top:22px; left:50%; transform:translateX(-50%); z-index:2; background:transparent; color:#fff; border:1.5px solid #ffffff88;
     border-radius:10px; font-size:17px; font-weight:600; padding:8px 18px; }
+  .btn3dShot { left:calc(50% + 90px); padding:8px 14px; }
   .ghostBadge { position:absolute; top:8px; right:12px; z-index:4; padding:4px 10px; border-radius:8px; font-weight:700; font-size:30px;
     background:#0b2b33; color:#7fe3f2; border:1px solid #2bb3c9; }
   .ghostBadge.ahead { background:#0f3320; color:#8ff0b5; border-color:#5cc28a; }
@@ -201,7 +202,7 @@
 
 
 
-<div id="v3Full" class="v3Full"><canvas id="cv3dFull"></canvas><button id="btn3dExit" class="btn3dExit">⤡ MAP</button></div>
+<div id="v3Full" class="v3Full"><canvas id="cv3dFull"></canvas><button id="btn3dExit" class="btn3dExit">⤡ MAP</button><button id="btn3dShot" class="btn3dExit btn3dShot" title="Picture of this view">📷</button></div>
 <div id="finishCard" class="finishCard"><div class="fcBox"><img id="finishImg" alt="Finish card">
   <div class="fcBtns"><button id="btnFinishSave" class="primary">Save photo</button><button id="btnFinishClose">Close</button></div></div></div>
 <div id="lightbox" class="lightbox"><img id="lbImg" alt=""><div id="lbCap" class="photoCap"></div></div>
@@ -244,7 +245,6 @@
 <div class="settings">
   <span id="libInfo"></span><span id="outInfo"></span>
   <span style="color:var(--dim);font-size:13px">Import with "Import files".</span>
-  <button id="btnLibClear">Clear photo library</button>
   <button id="btnHistExport">Full backup</button><span id="backupInfo"></span>
 </div>
 <h3 id="saveSection">Save</h3>
@@ -276,7 +276,7 @@
 
 <script>
 'use strict';
-const VERSION = 'v0.42';
+const VERSION = 'v0.43';
 document.getElementById('ver').textContent = VERSION;
 document.title = 'RÄÄKKI ' + VERSION;
 // ---------- UUIDs (Bluetooth SIG) ----------
@@ -700,12 +700,16 @@ function setRider(kg, source) {
 }
 $('inRider').onchange = e => setRider(+e.target.value, 'manual');
 function weightFrom(t) {
-  if (!t || t.length > 40) return NaN;                       // only a short "86,4 kg"-style text, not any copied text
-  return parseFloat((t.match(/\d+([.,]\d+)?/)?.[0] || '').replace(',', '.'));
+  t = (t || '').trim(); if (!t || t.length > 60) return NaN;  // only a short "86,4 kg"-style text, not any copied text
+  const num = m => parseFloat(m.replace(',', '.'));
+  const kg = t.match(/(\d{2,3}(?:[.,]\d+)?)\s*kg/i); if (kg) return num(kg[1]);
+  return (t.match(/\d{2,3}(?:[.,]\d+)?/g) || []).map(num).find(v => v >= 30 && v <= 160) ?? NaN;   // skips dates like 8.12.
 }
 async function autoWeight() {
-  try { const kg = weightFrom(await navigator.clipboard.readText());
-    if (setRider(kg, 'clipboard, automatic')) setStatus(`Rider weight ${S.rider} kg from clipboard`); }
+  if (!navigator.clipboard?.readText) { log('Auto weight: this browser cannot read the clipboard'); return; }
+  try { const t = await navigator.clipboard.readText(), kg = weightFrom(t);
+    if (setRider(kg, 'clipboard, automatic')) setStatus(`Rider weight ${S.rider} kg from clipboard`);
+    else log(`Auto weight: no weight on the clipboard (${t ? JSON.stringify(t.slice(0, 30)) : 'empty'}) – kept ${S.rider} kg`); }
   catch (e) { log('Auto weight: ' + errText(e)); }
 }
 $('btnPasteWeight').onclick = async () => {
@@ -717,7 +721,7 @@ try { const v = JSON.parse(localStorage.getItem('polku_rider') || 'null');
   if (v && typeof v === 'object') { S.rider = v.kg; S.riderDate = v.date; } else if (+v) S.rider = +v; $('inRider').value = S.rider; } catch {}
 { // ?paino=86.4 in the address sets the rider weight (for a Shortcuts automation)
   const q = new URLSearchParams(location.search), kg = parseFloat((q.get('paino') || '').replace(',', '.'));
-  if (kg) { setRider(kg, 'osoite'); q.delete('paino'); history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash); }
+  if (kg) { setRider(kg, 'address'); q.delete('paino'); history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash); }
 }
 $('inGrade').oninput = e => { S.grade = +e.target.value; S.gradeChangedAt = performance.now(); render(); };
 $('inGrade').onchange = () => pushTarget(true);
@@ -1475,11 +1479,6 @@ async function showLibInfo() {
   const n = (await dbStore('libidx', 'readonly', st => st.count()).catch(() => 0)) || 0;
   $('libInfo').textContent = n ? `Photo library: ${n} photos` : 'Photo library: empty';
 }
-$('btnLibClear').onclick = async () => {
-  if (!confirm('Remove the whole photo library from this iPad? Route packs keep their own photos.')) return;
-  await dbStore('libidx', 'readwrite', st => st.clear()); await dbStore('libimg', 'readwrite', st => st.clear());
-  showLibInfo(); loadRoutePhotos(); log('Photo library cleared');
-};
 showLibInfo(); setTimeout(showOutdoorInfo, 0);
 
 async function importPack(text, fileName, ask = true) {
@@ -1796,6 +1795,7 @@ const SV = { get: k => { try { return JSON.parse(localStorage.getItem('raakki_st
     try { localStorage.setItem('raakki_strava', JSON.stringify(c)); } catch {} } };
 // What's new, listed once in the Strava description of the first upload after an update (per iPad)
 const CHANGES = {
+  'v0.43': ['📷 button in the full screen 3D view: a picture of exactly what is on the screen', 'Automatic weight: finds the weight also in longer texts, logs why when it does not', 'Clear photo library button removed'],
   'v0.42': ['Loop rides: the record ghost starts again every lap', 'From lap 2 your previous lap rides along in orange, with its own gap', 'The log survives a page reload'],
   'v0.41': ['Route photos also in the fullscreen 3D view (lower left)', 'Road no longer disappears when the camera pulls back for a ghost behind', 'Interrupted ride: asks before continuing; demo rides are not restored'],
   'v0.37': ['3D route view in the map panel and full screen', 'Bigger ghost gap text'],
@@ -2378,6 +2378,32 @@ function v3Ui() {
 for (const b of document.querySelectorAll('#viewSeg button')) b.onclick = e => { e.stopPropagation(); V3.mode = b.dataset.v; v3Ui(); };
 $('btn3dFull').onclick = e => { e.stopPropagation(); V3.full = true; v3Ui(); };
 $('btn3dExit').onclick = () => { V3.full = false; v3Ui(); };
+// 📷 in full screen: exactly what is on the screen (3D view, ride data and a photo if one is showing), with the route location in EXIF
+async function v3Shot() {
+  const src = $('cv3dFull'), c = document.createElement('canvas'); c.width = src.width; c.height = src.height;
+  const x = c.getContext('2d'); x.drawImage(src, 0, 0);
+  const pp = $('photoPop'), im = $('photoImg');
+  if (pp.classList.contains('show') && pp.parentNode === $('v3Full') && im.naturalWidth) {
+    const k = src.width / src.clientWidth, b = src.getBoundingClientRect(), q = pp.getBoundingClientRect();
+    const X = (q.left - b.left) * k, Y = (q.top - b.top) * k, w = q.width * k, h = q.height * k;
+    const fit = (img, cover) => { const s = (cover ? Math.max : Math.min)(w / img.naturalWidth, h / img.naturalHeight), iw = img.naturalWidth * s, ih = img.naturalHeight * s; x.drawImage(img, X + (w - iw) / 2, Y + (h - ih) / 2, iw, ih); };
+    x.save(); x.beginPath(); x.roundRect ? x.roundRect(X, Y, w, h, 12 * k) : x.rect(X, Y, w, h); x.clip();
+    x.fillStyle = '#000'; x.fillRect(X, Y, w, h);
+    const bg = $('photoBg'); if (bg.naturalWidth) { fit(bg, true); x.fillStyle = 'rgba(0,0,0,.6)'; x.fillRect(X, Y, w, h); }
+    fit(im, false);
+    const cap = $('photoCap').textContent;
+    if (cap) { const ch = 34 * k, gr = x.createLinearGradient(0, Y + h - ch, 0, Y + h); gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,.8)');
+      x.fillStyle = gr; x.fillRect(X, Y + h - ch, w, ch); x.fillStyle = '#fff'; x.font = `${13 * k}px -apple-system, sans-serif`; x.textBaseline = 'bottom'; x.fillText(cap, X + 12 * k, Y + h - 8 * k); }
+    x.restore(); x.strokeStyle = '#ffffff55'; x.lineWidth = 1.5 * k; x.beginPath(); x.roundRect ? x.roundRect(X, Y, w, h, 12 * k) : x.rect(X, Y, w, h); x.stroke();
+  }
+  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92)), pos = S.route ? routePos() : null;
+  const out = await withExif(blob, { lat: pos?.lat, lon: pos?.lon, alt: pos?.alt, when: new Date() });
+  return new File([out], 'Raakki_' + (S.route ? S.route.name.replace(/\W+/g, '_') + '_' : '') + '3d_' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.jpg', { type: 'image/jpeg' });
+}
+$('btn3dShot').onclick = async () => {
+  try { const f = await v3Shot(); if (await shareFile(f)) setStatus('Picture of the 3D view ready'); }
+  catch (e) { log('3D picture: ' + errText(e)); setStatus('Picture failed'); }
+};
 try { const v = localStorage.getItem('polku_view'); if (v === 'zoom' || v === '3d') V3.mode = v; } catch {}
 setTimeout(v3Ui, 0);
 
