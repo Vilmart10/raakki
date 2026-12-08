@@ -95,6 +95,8 @@
   .ghostBadge.ahead { background:#0f3320; color:#8ff0b5; border-color:#5cc28a; }
   .ghostBadge.behind { background:#3a1414; color:#ffb3ae; border-color:#e0605a; }
   body.tv .ghostBadge { font-size:34px; }
+  .lapBadge { position:absolute; top:62px; right:12px; z-index:4; padding:2px 10px; border-radius:8px; font-weight:700; font-size:20px; background:#3a2410; color:#ffc58f; border:1px solid #ff9a3c; }
+  body.tv .lapBadge { top:70px; font-size:24px; }
   .route { position:relative; }
   .photoPop { display:none; position:absolute; inset:0; z-index:5; background:#000; border-radius:14px; overflow:hidden; cursor:pointer; }
   .photoPop.show { display:block; animation:fadeIn .6s ease; }
@@ -189,7 +191,7 @@
   <span id="routeInfo"></span>
 </div>
 <div class="route" id="routePanel" style="display:none">
-  <div id="ghostBadge" class="ghostBadge" style="display:none"></div>
+  <div id="ghostBadge" class="ghostBadge" style="display:none"></div><div id="lapBadge" class="lapBadge" style="display:none"></div>
   <div id="photoPop" class="photoPop"><img id="photoBg" alt="" aria-hidden="true"><img id="photoImg" alt=""><div id="photoCap" class="photoCap"></div><button id="photoClose" class="photoClose" aria-label="Close">✕</button></div>
   <div class="cvWrap"><canvas id="cvMap"></canvas><canvas id="cv3d" class="cv3d"></canvas>
     <div id="viewSeg" class="viewSeg"><button data-v="map" class="on">Map</button><button data-v="zoom">Zoom</button><button data-v="3d">3D</button></div>
@@ -274,7 +276,7 @@
 
 <script>
 'use strict';
-const VERSION = 'v0.41';
+const VERSION = 'v0.42';
 document.getElementById('ver').textContent = VERSION;
 document.title = 'RÄÄKKI ' + VERSION;
 // ---------- UUIDs (Bluetooth SIG) ----------
@@ -325,9 +327,15 @@ const S = {
 };
 const $ = id => document.getElementById(id);
 const LOG = [];
+// the log is kept in the browser too (last 2000 rows), so a page reload does not wipe it
+try { const old = JSON.parse(localStorage.getItem('raakki_log') || '[]'); if (Array.isArray(old) && old.length) LOG.push(...old.slice(-2000), `${new Date().toLocaleString()} — page reloaded —`); } catch {}
+let logSaveT = null;
+const logSave = () => { clearTimeout(logSaveT); logSaveT = null; try { localStorage.setItem('raakki_log', JSON.stringify(LOG.slice(-2000))); } catch {} };
+addEventListener('pagehide', logSave);
 const log = m => {
   const line = `${new Date().toLocaleTimeString()} ${m}`;
   LOG.push(line); if (LOG.length > 5000) LOG.splice(0, LOG.length - 5000);
+  if (!logSaveT) logSaveT = setTimeout(logSave, 5000);
   const el = $('log'); el.textContent = line + '\n' + el.textContent.slice(0, 6000);
 };
 let statusTimer = null;
@@ -538,7 +546,8 @@ function tick() {
     // with a ghost the demo rider races it: a little harder when behind, easier when ahead, plus slow surges
     // (±30 W over a few minutes), so the two keep passing each other
     let base = 140;
-    if (ghostActive() && S.elapsed > 10) { const gap = S.elapsed - ghostT(routeDist()); base = 130 + Math.max(-40, Math.min(40, gap * 1.5)) + 30 * Math.sin(t / 50); }
+    if (ghostActive() && lapEl() > 10) { const gap = lapEl() - ghostT(routeDist()); base = 130 + Math.max(-40, Math.min(40, gap * 1.5)) + 30 * Math.sin(t / 50 + curLap() * 2.1); }
+    base += 18 * Math.sin(t / 83 + curLap() * 1.3);                   // every lap a little different
     const effort = Math.max(50, Math.min(280, base + 10 * S.grade + 12 * Math.sin(t / 11)));
     const ratio = S.mode === 'sim' ? realRatio() : RATIOS[S.gear];
     const cadFromSpeed = S.speed / (ratio * WHEEL) * 60;
@@ -1018,7 +1027,9 @@ function drawRoute() {
     }
     const [sx, sy] = P_(0); ctx.fillStyle = C.dim; ctx.beginPath(); ctx.arc(sx, sy, 3, 0, 7); ctx.fill();
     const pa = P_(k), pb = P_(Math.min(n - 1, k + 1)), t = x - k;
-    if (ghostActive()) { const gx = Math.min(n - 1, ghostDist(S.elapsed) / r.step), gk = Math.floor(gx), ga = P_(gk), gb = P_(Math.min(n - 1, gk + 1)), gt = gx - gk;
+    { const pd = prevDist(); if (pd != null) { const qx = Math.min(n - 1, pd / r.step), qk = Math.floor(qx), qa = P_(qk), qb = P_(Math.min(n - 1, qk + 1)), qt = qx - qk;
+      ctx.fillStyle = PREV_COL; ctx.beginPath(); ctx.arc(qa[0] + (qb[0] - qa[0]) * qt, qa[1] + (qb[1] - qa[1]) * qt, 5, 0, 7); ctx.fill(); } }
+    if (ghostActive()) { const gx = Math.min(n - 1, ghostDist(lapEl()) / r.step), gk = Math.floor(gx), ga = P_(gk), gb = P_(Math.min(n - 1, gk + 1)), gt = gx - gk;
       ctx.fillStyle = '#2bb3c9'; ctx.beginPath(); ctx.arc(ga[0] + (gb[0] - ga[0]) * gt, ga[1] + (gb[1] - ga[1]) * gt, 6, 0, 7); ctx.fill(); }
     ctx.fillStyle = C.fg; ctx.beginPath(); ctx.arc(pa[0] + (pb[0] - pa[0]) * t, pa[1] + (pb[1] - pa[1]) * t, 6, 0, 7); ctx.fill();
     ctx.strokeStyle = C.acc; ctx.lineWidth = 2; ctx.stroke();
@@ -1035,7 +1046,8 @@ function drawRoute() {
     ctx.fillText('0', L, h - 5); const tl = (r.len / 1000).toFixed(1) + ' km'; ctx.fillText(tl, w - R - ctx.measureText(tl).width, h - 5);
     ctx.fillStyle = '#fff';
     for (const p of S.photos) { const px = X(Math.min(n - 1, p.d / r.step)); ctx.fillRect(px - 1, h - B - 6, 2, 6); }
-    if (ghostActive()) { const gx = Math.min(n - 1, ghostDist(S.elapsed) / r.step);
+    { const pd = prevDist(); if (pd != null) { const qx = Math.min(n - 1, pd / r.step); ctx.fillStyle = PREV_COL; ctx.beginPath(); ctx.arc(X(qx), Y(interp(r.alt, qx)), 5, 0, 7); ctx.fill(); } }
+    if (ghostActive()) { const gx = Math.min(n - 1, ghostDist(lapEl()) / r.step);
       ctx.fillStyle = '#2bb3c9'; ctx.beginPath(); ctx.arc(X(gx), Y(interp(r.alt, gx)), 6, 0, 7); ctx.fill(); }
     const ax = X(x), ay = Y(interp(r.alt, x));
     ctx.strokeStyle = C.acc; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(ax, T); ctx.lineTo(ax, h - B); ctx.stroke();
@@ -1667,14 +1679,46 @@ function ghostDist(el) {                       // where the ghost is at my elaps
   while (hi - lo > 1) { const m = (lo + hi) >> 1; if (t[m] <= el) lo = m; else hi = m; }
   return (lo + (el - t[lo]) / Math.max(1e-6, t[hi] - t[lo])) * GHOST_STEP;
 }
-function ghostActive() { return S.ghost && S.route && S.dist < S.route.len && (S.ghost.t.length - 1) * GHOST_STEP >= S.dist; }
+function ghostActive() { return S.ghost && S.route && (S.loop || S.dist < S.route.len) && (S.ghost.t.length - 1) * GHOST_STEP >= routeDist(); }
+// laps: the record ghost starts again with every lap; from lap 2 my own previous lap rides along (orange)
+const curLap = () => S.loop && S.route ? Math.floor(S.dist / S.route.len) + 1 : 1;
+const LAPS = { key: '', starts: [], prevKey: '', prev: null };
+const rowD = r => +(r.dm ?? r.d) || 0;
+function lapStart(lap) {                       // my elapsed time when `lap` started, from the recorded rows (so it survives a restore)
+  if (lap <= 1 || !S.loop || !S.route) return 0;
+  const sm = S.samples, key = S.route.name + '|' + S.route.len + '|' + (sm[0] ? sm[0].t : '');
+  if (LAPS.key !== key) { LAPS.key = key; LAPS.starts = []; LAPS.prevKey = ''; }
+  if (LAPS.starts[lap] != null) return LAPS.starts[lap];
+  const at = (lap - 1) * S.route.len;
+  for (let i = 1; i < sm.length; i++) { const a = rowD(sm[i - 1]), b = rowD(sm[i]);
+    if (b >= at) return (LAPS.starts[lap] = +sm[i - 1].el + (+sm[i].el - +sm[i - 1].el) * (b > a ? (at - a) / (b - a) : 1)); }
+  return S.elapsed;                            // the row is still on its way: not cached
+}
+const lapEl = () => S.elapsed - lapStart(curLap());
+function prevLap() {                           // my previous lap relative to its start: {el, d} (both rising)
+  const lap = curLap(); if (lap < 2) return null;
+  const t1 = lapStart(lap); if (LAPS.starts[lap] == null) return null;
+  const k = LAPS.key + '|' + lap; if (LAPS.prevKey === k) return LAPS.prev;
+  const t0 = lapStart(lap - 1), d0 = (lap - 2) * S.route.len, el = [0], d = [0];
+  for (const r of S.samples) { const e = +r.el; if (e > t0 && e < t1) { const dd = Math.min(S.route.len, rowD(r) - d0); if (dd >= d[d.length - 1]) { el.push(e - t0); d.push(dd); } } }
+  el.push(t1 - t0); d.push(S.route.len);
+  LAPS.prevKey = k; return (LAPS.prev = { el, d });
+}
+const lerpBy = (xs, ys, v) => { let lo = 0, hi = xs.length - 1; if (v <= xs[0]) return ys[0]; if (v >= xs[hi]) return ys[hi];
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (xs[m] <= v) lo = m; else hi = m; }
+  return ys[lo] + (ys[hi] - ys[lo]) * (v - xs[lo]) / Math.max(1e-6, xs[hi] - xs[lo]); };
+function prevDist() { const P = prevLap(); if (!P) return null; const e = lapEl(); return e >= P.el[P.el.length - 1] ? null : lerpBy(P.el, P.d, e); }   // null once it has finished
+function prevGap() { const P = prevLap(); return P ? lapEl() - lerpBy(P.d, P.el, routeDist()) : null; }                                                // + = I am behind
+const PREV_COL = '#ff9a3c';
 const ghostTag = () => $('selGhost').value === '30d' ? '30 days' : 'all time';
 function renderGhostBadge() {
-  const el = $('ghostBadge');
+  const el = $('ghostBadge'), lb = $('lapBadge'), pg = S.elapsed > 1 ? prevGap() : null;
+  if (pg == null) lb.style.display = 'none';
+  else { const a = Math.abs(Math.round(pg)); lb.style.display = ''; lb.textContent = `vs lap ${curLap() - 1}: ${Math.floor(a / 60)}:${String(a % 60).padStart(2, '0')} ${pg > 0 ? 'behind' : 'ahead'}`; }
   if (!S.ghost || !S.route) { el.style.display = 'none'; return; }
   el.style.display = '';
-  if (!ghostActive() || S.elapsed < 1) { el.textContent = `Ghost (${ghostTag()}) ` + (S.dist >= S.route.len ? 'finished' : 'ready'); el.className = 'ghostBadge'; return; }
-  const gap = Math.round(S.elapsed - ghostT(S.dist));            // + = I am behind
+  if (!ghostActive() || S.elapsed < 1) { el.textContent = `Ghost (${ghostTag()}) ` + (!S.loop && S.dist >= S.route.len ? 'finished' : 'ready'); el.className = 'ghostBadge'; return; }
+  const gap = Math.round(lapEl() - ghostT(routeDist()));          // + = I am behind (this lap)
   const m = Math.floor(Math.abs(gap) / 60), sec = String(Math.abs(gap) % 60).padStart(2, '0');
   el.textContent = `${m}:${sec} ${gap > 0 ? 'behind' : 'ahead of'} ghost (${ghostTag()})`;
   el.className = 'ghostBadge ' + (gap > 0 ? 'behind' : 'ahead');
@@ -1752,6 +1796,7 @@ const SV = { get: k => { try { return JSON.parse(localStorage.getItem('raakki_st
     try { localStorage.setItem('raakki_strava', JSON.stringify(c)); } catch {} } };
 // What's new, listed once in the Strava description of the first upload after an update (per iPad)
 const CHANGES = {
+  'v0.42': ['Loop rides: the record ghost starts again every lap', 'From lap 2 your previous lap rides along in orange, with its own gap', 'The log survives a page reload'],
   'v0.41': ['Route photos also in the fullscreen 3D view (lower left)', 'Road no longer disappears when the camera pulls back for a ghost behind', 'Interrupted ride: asks before continuing; demo rides are not restored'],
   'v0.37': ['3D route view in the map panel and full screen', 'Bigger ghost gap text'],
   'v0.38': ['Smoother 3D road', 'Demo rider races the ghost'],
@@ -1955,7 +2000,7 @@ function snapContext(force) {
   const rd = routeDist();
   const ph = S.photos.filter(p => p.src.startsWith('data:') && Math.abs(p.d - rd) <= SNAP_PHOTO_M).sort((a, b) => Math.abs(a.d - rd) - Math.abs(b.d - rd))[0];
   if (ph) return { kind: 'photo', photo: ph };
-  if (ghostActive() && S.elapsed > 30) { const gap = S.elapsed - ghostT(rd); if (Math.abs(gap) < SNAP_GHOST_S) return { kind: 'ghost', gap }; }
+  if (ghostActive() && lapEl() > 30) { const gap = lapEl() - ghostT(rd); if (Math.abs(gap) < SNAP_GHOST_S) return { kind: 'ghost', gap }; }
   const c = climbAt(rd); if (c) return { kind: 'climb', climb: c };
   return { kind: 'default' };
 }
@@ -2048,7 +2093,7 @@ async function rideSnapshot(force) {
     panel(1300, 750, 285, 290); stat(1330, 800, 'Heart rate', hr, 'bpm', 76);
     panel(1595, 750, 285, 290); stat(1625, 800, 'Cadence', Math.round(S.cad), 'rpm', 76);
   } else if (k === 'ghost') {
-    const gD = ghostDist(S.elapsed), gap = ctx.gap, g = S.ghost; bg(); header(R.name);
+    const gD = ghostDist(lapEl()), gap = ctx.gap, g = S.ghost; bg(); header(R.name);
     panel(40, 100, 1100, 940); drawMap(40, 100, 1100, 940, { ghostD: gD, dot: 14 });
     panel(1160, 100, 720, 420); x.textBaseline = 'alphabetic';
     x.fillStyle = C.dim; x.font = `600 24px ${F}`;
@@ -2142,7 +2187,7 @@ $('btnFinishClose').onclick = () => $('finishCard').classList.remove('show');
 // ================= 3D route view (wireframe, "Kraftwerk") — in the map panel or full screen =================
 // Trainer control has priority: drawing runs at most 30 times a second, only while the 3D view is shown,
 // and thins itself out when a frame takes too long. Lines are batched per colour into a few strokes.
-const V3 = { mode: 'map', full: false, last: 0, ms: 0, n: 0, lod: 0, wheel: 0, crank: 0, logAt: 0, d: null, g: null, zoom: 1 };
+const V3 = { mode: 'map', full: false, last: 0, ms: 0, n: 0, lod: 0, wheel: 0, crank: 0, logAt: 0, d: null, g: null, p: null, zoom: 1 };
 const V3_GRADE = g => g <= 1 ? '#4f9be0' : g <= 4 ? '#f2cf3c' : g <= 8 ? '#f28c2e' : '#ff4a3d';
 const V3_Z = 2, V3_ROAD = 4, V3_NEAR = 0.3;
 function v3Prep(r) {                                   // smoothed centreline in local metres, once per route
@@ -2251,6 +2296,8 @@ function v3Draw(cv, full) {
   const gD = V3.g;
   // ghost from just behind (still in front of the camera), alongside and ahead up to 400 m, in the lane nearer the camera
   if (gD != null && gD > d - 25 && gD < d + 400) rider(gD, '#2bd3e9', V3.crank + 1, -1.3, V3.lod > 0 || Math.abs(gD - d) > 50);
+  const pD = V3.p;                               // my previous lap, in the lane nearest the camera
+  if (pD != null && pD > d - 25 && pD < d + 400) rider(pD, PREV_COL, V3.crank + 2, 1.6, V3.lod > 0 || Math.abs(pD - d) > 50);
   rider(d, '#ffffff', V3.crank, 0.4, false);
   x.lineCap = 'round';
   for (const [key, p] of batch) { const i = key.lastIndexOf('|'); x.strokeStyle = key.slice(0, i); x.lineWidth = +key.slice(i + 1); x.stroke(p); }
@@ -2260,10 +2307,12 @@ function v3Hud(x, W, H, d) {
   const LCD = getComputedStyle(document.body).fontFamily, g = S.grade;
   x.textBaseline = 'top'; x.textAlign = 'left';
   x.fillStyle = '#fff'; x.font = `700 26px ${LCD}`; x.fillText(S.route.name, 34, 26);
-  x.fillStyle = '#9aa'; x.font = `600 22px ${LCD}`; x.fillText(`${(S.dist / 1000).toFixed(2)} / ${(S.route.len / 1000).toFixed(1)} km`, 34, 58);
+  x.fillStyle = '#9aa'; x.font = `600 22px ${LCD}`; x.fillText(`${curLap() > 1 ? 'lap ' + curLap() + ' · ' : ''}${(routeDist() / 1000).toFixed(2)} / ${(S.route.len / 1000).toFixed(1)} km`, 34, 58);
   x.fillStyle = V3_GRADE(g); x.font = `700 64px ${LCD}`; x.fillText(`${g >= 0 ? '+' : ''}${g.toFixed(1)}%`, 30, 88);
+  { const pg = S.elapsed > 1 ? prevGap() : null; if (pg != null) { const a = Math.abs(Math.round(pg));
+    x.textAlign = 'right'; x.fillStyle = PREV_COL; x.font = `700 24px ${LCD}`; x.fillText(`vs lap ${curLap() - 1}: ${pg > 0 ? '+' : '−'}${Math.floor(a / 60)}:${String(a % 60).padStart(2, '0')}`, W - 34, 122); x.textAlign = 'left'; } }
   if (ghostActive() && S.elapsed > 1) {                  // same colours as the badge in the main view
-    const gap = S.elapsed - ghostT(routeDist()), a = Math.abs(Math.round(gap)), behind = gap > 0;
+    const gap = lapEl() - ghostT(routeDist()), a = Math.abs(Math.round(gap)), behind = gap > 0;
     x.textAlign = 'right'; x.fillStyle = behind ? '#ff8a80' : '#5ee39a'; x.font = `700 56px ${LCD}`;
     x.fillText(`${behind ? '+' : '−'}${Math.floor(a / 60)}:${String(a % 60).padStart(2, '0')}`, W - 34, 26);
     x.font = `600 22px ${LCD}`; x.fillText(`${behind ? 'behind' : 'ahead of'} ghost (${ghostTag()})`, W - 34, 88); x.textAlign = 'left';
@@ -2295,11 +2344,12 @@ function v3Loop(now) {
   const rd = routeDist();
   if (V3.d == null || Math.abs(rd - V3.d) > 30) V3.d = rd;
   else { V3.d += S.speed * dt; V3.d += (rd - V3.d) * Math.min(1, dt * 3); }
-  let gd = null; if (ghostActive() && S.elapsed > 0) { gd = ghostDist(S.elapsed); if (S.loop) gd = gd % S.route.len; }
+  let gd = null; if (ghostActive() && S.elapsed > 0) gd = ghostDist(lapEl());
   if (gd == null) V3.g = null; else if (V3.g == null || Math.abs(gd - V3.g) > 30) V3.g = gd; else V3.g += (gd - V3.g) * Math.min(1, dt * 4);
-  // a ghost close behind or alongside: the camera pulls back (and up) so both riders are in view, then returns
-  const near = V3.g != null && V3.g > V3.d - 20 && V3.g < V3.d + 4;
-  const behind = near && V3.g < V3.d, camT = behind ? V3.g - 4 : V3.d, frontT = near ? Math.max(V3.d, V3.g) : V3.d, zt = behind ? 1.5 : near ? 1.2 : 1, k = Math.min(1, dt * 2.5);
+  const pd = prevDist(); if (pd == null) V3.p = null; else if (V3.p == null || Math.abs(pd - V3.p) > 30) V3.p = pd; else V3.p += (pd - V3.p) * Math.min(1, dt * 4);
+  // ghosts close behind or alongside: the camera pulls back (and up) so all riders are in view, then returns
+  const close = [V3.g, V3.p].filter(v => v != null && v > V3.d - 20 && v < V3.d + 4), near = close.length > 0, back = Math.min(V3.d, ...close);
+  const behind = back < V3.d, camT = behind ? back - 4 : V3.d, frontT = Math.max(V3.d, ...close), zt = behind ? 1.5 : near ? 1.2 : 1, k = Math.min(1, dt * 2.5);
   // offsets from my own position are smoothed, so the camera never drifts away from the rider
   V3.offB = (V3.offB ?? 0) + ((camT - V3.d) - (V3.offB ?? 0)) * k; V3.offF = (V3.offF ?? 0) + ((frontT - V3.d) - (V3.offF ?? 0)) * k;
   V3.cam = V3.d + V3.offB; V3.camFront = V3.d + V3.offF;
