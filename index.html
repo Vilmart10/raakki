@@ -87,6 +87,9 @@
   .v3Full.show { display:block; }
   .sndBadge { display:none; position:fixed; top:14px; left:50%; transform:translateX(-50%); z-index:95; background:#3a1414; color:#ffd0c8; border:1px solid #ff4a3d; border-radius:20px; padding:8px 16px; font-weight:600; font-size:16px; pointer-events:none; }
   .sndBadge.show { display:block; }
+  .v3Full .fullMap { position:absolute; left:20px; bottom:148px; z-index:2; width:min(38vw, calc((100vh - 330px) * 1.5)); aspect-ratio:3/2;
+    background:#0b0d10cc; border:1.5px solid #ffffff33; border-radius:12px; cursor:pointer; overflow:hidden; }
+  .v3Full .fullMap canvas { display:block; width:100%; height:100%; }
   .v3Full .photoPop.inFull { inset:auto; left:20px; bottom:148px; z-index:3; width:min(38vw, calc((100vh - 330px) * 1.5)); aspect-ratio:3/2; border:1.5px solid #ffffff55; border-radius:12px; }
   .v3Full .photoPop.inFull .photoCap { font-size:13px; padding:8px 12px; }
   .v3Full canvas { position:absolute; inset:0; width:100%; height:100%; display:block; }
@@ -95,6 +98,7 @@
   .btn3dShot { left:calc(50% + 90px); padding:8px 14px; }
   .ghostBadge { position:absolute; top:8px; right:12px; z-index:4; padding:4px 10px; border-radius:8px; font-weight:700; font-size:30px;
     background:#0b2b33; color:#7fe3f2; border:1px solid #2bb3c9; }
+  .ghostBadge { cursor:pointer; }
   .ghostBadge.ahead { background:#0f3320; color:#8ff0b5; border-color:#5cc28a; }
   .ghostBadge.behind { background:#3a1414; color:#ffb3ae; border-color:#e0605a; }
   body.tv .ghostBadge { font-size:34px; }
@@ -205,7 +209,7 @@
 
 
 <div id="sndBadge" class="sndBadge">🔇 Tap to turn sound back on</div>
-<div id="v3Full" class="v3Full"><canvas id="cv3dFull"></canvas><button id="btn3dExit" class="btn3dExit">⤡ MAP</button><button id="btn3dShot" class="btn3dExit btn3dShot" title="Picture of this view">📷</button></div>
+<div id="v3Full" class="v3Full"><canvas id="cv3dFull"></canvas><div class="fullMap"><canvas id="cvFullMap"></canvas></div><button id="btn3dExit" class="btn3dExit">⤡ MAP</button><button id="btn3dShot" class="btn3dExit btn3dShot" title="Picture of this view">📷</button></div>
 <div id="finishCard" class="finishCard"><div class="fcBox"><img id="finishImg" alt="Finish card">
   <div class="fcBtns"><button id="btnFinishSave" class="primary">Save photo</button><button id="btnFinishClose">Close</button></div></div></div>
 <div id="lightbox" class="lightbox"><img id="lbImg" alt=""><div id="lbCap" class="photoCap"></div></div>
@@ -280,7 +284,7 @@
 
 <script>
 'use strict';
-const VERSION = 'v0.49';
+const VERSION = 'v0.50';
 document.getElementById('ver').textContent = VERSION;
 document.title = 'RÄÄKKI ' + VERSION;
 // ---------- UUIDs (Bluetooth SIG) ----------
@@ -550,7 +554,8 @@ function tick() {
     // with a ghost the demo rider races it: a little harder when behind, easier when ahead, plus slow surges
     // (±30 W over a few minutes), so the two keep passing each other
     let base = 140;
-    if (ghostActive() && lapEl() > 10) { const gap = lapEl() - ghostT(routeDist()); base = 130 + Math.max(-40, Math.min(40, gap * 1.5)) + 30 * Math.sin(t / 50 + curLap() * 2.1); }
+    if (S.route?.test) base = 170;                                   // sound test: a steady rider, the ghost does the moving
+    else if (ghostActive() && lapEl() > 10) { const gap = lapEl() - ghostT(routeDist()); base = 130 + Math.max(-40, Math.min(40, gap * 1.5)) + 30 * Math.sin(t / 50 + curLap() * 2.1); }
     base += 18 * Math.sin(t / 83 + curLap() * 1.3);                   // every lap a little different
     const effort = Math.max(50, Math.min(280, base + 10 * S.grade + 12 * Math.sin(t / 11)));
     const ratio = S.mode === 'sim' ? realRatio() : RATIOS[S.gear];
@@ -650,7 +655,8 @@ $('btnTrainer').onclick = () => {
   keepAwake(); connectTrainer();
 };
 $('btnHr').onclick = () => { if ($('dotHr').classList.contains('ok')) btDisconnect('hr', 'tapped'); else connectHr(); };
-$('btnDemo').onclick = () => { S.demo = !S.demo; updateDots(); setStatus(S.demo ? 'Demo mode – no trainer' : ''); };
+$('btnDemo').onclick = () => { S.demo = !S.demo; updateDots(); setStatus(S.demo ? 'Demo mode – no trainer' : '');
+  const cur = $('selRoute').value; fillRouteSelect(cur === SOUND_TEST && !S.demo ? '' : cur); if (cur === SOUND_TEST && !S.demo) selectRoute(''); };
 $('btnRun').onclick = () => {
   // first Start of the day: pick up the morning weight from the clipboard (copied by the Shortcut that launches RÄÄKKI)
   if (!S.running && !S.samples.length && !S.demo && S.riderDate !== new Date().toLocaleDateString('en-GB')) autoWeight();
@@ -920,11 +926,31 @@ function fillRouteSelect(selectName) {
   const sel = $('selRoute'); sel.length = 1;
   for (const r of loadRoutes()) { const o = document.createElement('option'); o.value = r.name;
     o.textContent = `${r.name} (${(r.len / 1000).toFixed(1)} km, ↑${r.asc} m)`; sel.appendChild(o); }
+  if (S.demo) { const o = document.createElement('option'); o.value = SOUND_TEST; o.textContent = '🔊 Sound test (1 km loop, demo only)'; sel.appendChild(o); }
   if (selectName !== undefined) sel.value = selectName;
+}
+// ---------- Sound test: a 1 km demo loop where every sound comes up within ~10 s of the last ----------
+// two 7.5 % climbs (climb sound twice a lap), a scripted ghost that comes from behind, passes and is passed every 20 s
+// (bell, "Oh no", "Yeah!"), a simulated Bluetooth loss twice a lap and the gong at every lap. Demo rides are never saved.
+const SOUND_TEST = '__soundtest';
+let soundTestRoute = null;
+function makeSoundTest() {
+  if (soundTestRoute) return soundTestRoute;
+  const prof = [[0, 0], [50, 0], [250, 15], [350, 15], [500, 0], [550, 0], [750, 16.5], [850, 16.5], [1000, 0]];   // [m, altitude]: two 7.5–8 % climbs
+  const altAt = d => { for (let i = 1; i < prof.length; i++) if (d <= prof[i][0]) { const [a, ya] = prof[i - 1], [b, yb] = prof[i]; return ya + (yb - ya) * (d - a) / (b - a); } return 0; };
+  const R0 = 1000 / (2 * Math.PI), lat0 = 60.39, lon0 = 25.66, pts = [];                    // a circle near Porvoo
+  for (let i = 0; i <= 400; i++) { const d = i * 2.5, a = d / R0;
+    pts.push({ lat: lat0 + R0 * Math.sin(a) / 110540, lon: lon0 + R0 * (1 - Math.cos(a)) / (111320 * Math.cos(lat0 * Math.PI / 180)), alt: 20 + altAt(d) }); }
+  soundTestRoute = buildRoute('Sound test', pts); soundTestRoute.test = true; return soundTestRoute;
+}
+function testGhostDist() {                      // the scripted ghost: 25 m ± 45 m behind me, one swing every 20 s
+  const back = 25 + 45 * Math.cos(2 * Math.PI * S.elapsed / 20), L = S.route.len;
+  return (((routeDist() - back) % L) + L) % L;
 }
 function selectRoute(name) {
   $('photoImg').removeAttribute('src'); lastPhotoCap = '';
-  S.route = loadRoutes().find(r => r.name === name) || null;
+  S.route = name === SOUND_TEST && S.demo ? makeSoundTest() : loadRoutes().find(r => r.name === name) || null;
+  try { S.loop = S.route?.test ? true : localStorage.getItem('polku_loop') === '1'; $('chkLoop').checked = S.loop; S.lap = 0; } catch {}
   $('routePanel').style.display = S.route ? '' : 'none';
   for (const id of ['btnGradeDown', 'btnGradeUp', 'inGrade']) $(id).disabled = !!S.route;
   $('btnDelRoute').disabled = !S.route;
@@ -997,41 +1023,37 @@ function setupCanvas(cv) {
   if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); mapCache = null; }
   const ctx = cv.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); return { ctx, w, h };
 }
-function drawRoute() {
-  if (!S.route) return;
-  const now = performance.now(); if (now - lastDraw < 450) return; lastDraw = now;
+// the route map: on the main view's map canvas, and in the corner of the full screen 3D view
+function drawMapCanvas(cv, zoom, C) {
   const r = S.route, n = r.lat.length, x = routeIndex(), k = Math.floor(x);
-  const css = getComputedStyle(document.documentElement);
-  const C = { line: '#3a3e45', acc: css.getPropertyValue('--acc').trim(), dim: css.getPropertyValue('--dim').trim(), fg: css.getPropertyValue('--fg').trim() };
-
-  // Map
-  { const { ctx, w, h } = setupCanvas($('cvMap'));
-    if (!mapCache) {
+  { const { ctx, w, h } = setupCanvas(cv);
+    if (!mapCache) mapCache = {};                // a new token whenever the route or a canvas size changes
+    if (cv._tok !== mapCache || !cv._P) { cv._tok = mapCache;
       let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9; const cl = Math.cos(r.lat[0] * Math.PI / 180);
       for (let i = 0; i < n; i++) { const X = r.lon[i] * cl, Y = r.lat[i]; minX = Math.min(minX, X); maxX = Math.max(maxX, X); minY = Math.min(minY, Y); maxY = Math.max(maxY, Y); }
       const pad = 14, sc = Math.min((w - 2 * pad) / (maxX - minX || 1), (h - 2 * pad) / (maxY - minY || 1));
       const ox = (w - (maxX - minX) * sc) / 2, oy = (h - (maxY - minY) * sc) / 2;
-      mapCache = i => [ox + (r.lon[i] * cl - minX) * sc, h - oy - (r.lat[i] - minY) * sc];
+      cv._P = i => [ox + (r.lon[i] * cl - minX) * sc, h - oy - (r.lat[i] - minY) * sc];
     }
-    let P_ = mapCache;
-    if (S.mapZoom) {                      // ~1 km across the shorter side, centred on the rider
+    let P_ = cv._P;
+    if (zoom) {                      // ~1 km across the shorter side, centred on the rider
       const t0 = x - k, lat0 = r.lat[k] + ((r.lat[Math.min(n - 1, k + 1)] - r.lat[k]) * t0), lon0 = r.lon[k] + ((r.lon[Math.min(n - 1, k + 1)] - r.lon[k]) * t0);
       const cl = Math.cos(lat0 * Math.PI / 180), sc = Math.min(w, h) / 1000;
       P_ = i => [w / 2 + (r.lon[i] - lon0) * cl * 111320 * sc, h / 2 - (r.lat[i] - lat0) * 110540 * sc];
     }
-    ctx.clearRect(0, 0, w, h); ctx.lineWidth = S.mapZoom ? 4 : 2.5; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-    const stride = S.mapZoom ? 1 : 2;
+    ctx.clearRect(0, 0, w, h); ctx.lineWidth = zoom ? 4 : 2.5; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    const stride = zoom ? 1 : 2;
     const stroke = (a, b, col) => { ctx.beginPath(); for (let i = a; i <= b; i += stride) { const [X, Y] = P_(i); i === a ? ctx.moveTo(X, Y) : ctx.lineTo(X, Y); } ctx.strokeStyle = col; ctx.stroke(); };
-    if (S.mapZoom) {                      // route coloured by grade, ridden part on top
+    if (zoom) {                      // route coloured by grade, ridden part on top
       const a0 = Math.max(0, k - 150), b0 = Math.min(n - 1, k + 150);
       for (let i = a0; i < b0; i++) { const [X1, Y1] = P_(i), [X2, Y2] = P_(i + 1);
         ctx.beginPath(); ctx.moveTo(X1, Y1); ctx.lineTo(X2, Y2); ctx.strokeStyle = i < k ? '#55595f' : gradeColor(r.grade[i]); ctx.stroke(); }
     } else { stroke(0, n - 1, C.line); if (k > 0) stroke(0, k, C.acc); }
     ctx.fillStyle = C.dim; ctx.font = '10px -apple-system, sans-serif';
-    if (!S.snap) ctx.fillText(S.mapZoom ? '1 km · tap: whole route' : 'tap: zoom', 8, h - 7);
+    if (!S.snap) ctx.fillText(zoom ? '1 km · tap: whole route' : 'tap: zoom', 8, h - 7);
     for (const p of S.photos) {                 // photo spots
       const [px, py] = P_(Math.min(n - 1, Math.round(p.d / r.step)));
-      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(px, py, S.mapZoom ? 5 : 3.5, 0, 7); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(px, py, zoom ? 5 : 3.5, 0, 7); ctx.fill();
       ctx.strokeStyle = '#111'; ctx.lineWidth = 1.5; ctx.stroke();
     }
     const [sx, sy] = P_(0); ctx.fillStyle = C.dim; ctx.beginPath(); ctx.arc(sx, sy, 3, 0, 7); ctx.fill();
@@ -1043,6 +1065,15 @@ function drawRoute() {
     ctx.fillStyle = C.fg; ctx.beginPath(); ctx.arc(pa[0] + (pb[0] - pa[0]) * t, pa[1] + (pb[1] - pa[1]) * t, 6, 0, 7); ctx.fill();
     ctx.strokeStyle = C.acc; ctx.lineWidth = 2; ctx.stroke();
   }
+}
+function drawRoute() {
+  if (!S.route) return;
+  const now = performance.now(); if (now - lastDraw < 450) return; lastDraw = now;
+  const r = S.route, n = r.lat.length, x = routeIndex(), k = Math.floor(x);
+  const css = getComputedStyle(document.documentElement);
+  const C = { line: '#3a3e45', acc: css.getPropertyValue('--acc').trim(), dim: css.getPropertyValue('--dim').trim(), fg: css.getPropertyValue('--fg').trim() };
+
+  drawMapCanvas($('cvMap'), S.mapZoom, C);
   // Elevation profile
   { const { ctx, w, h } = setupCanvas($('cvProfile'));
     let lo = Math.min(...r.alt), hi = Math.max(...r.alt); if (hi - lo < 20) { const m = (hi + lo) / 2; lo = m - 10; hi = m + 10; }
@@ -1659,33 +1690,40 @@ const ordinal = n => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', '
 
 // ---------- choosing the ghost ----------
 S.ghost = null;
+const ghostTotal = r => r.t[Math.min(r.t.length - 1, Math.floor(S.route.len / GHOST_STEP))];
+async function bestGhost(mode, src) {          // the record for this route: mode 'best' | '30d', src 'raakki' | 'all' (incl. outdoor)
+  const n = Math.floor(S.route.len / GHOST_STEP) * 0.98;
+  let cands = (await ridesAll()).filter(r => r.route === S.route.name && r.complete);
+  if (src === 'all') cands = cands.concat((await ghostsFor(S.route)).filter(g => g.t.length - 1 >= n));
+  if (mode === '30d') { const lim = Date.now() - 30 * 864e5; cands = cands.filter(r => Date.parse(r.date) >= lim); }
+  return cands.length ? cands.reduce((a, b) => ghostTotal(b) < ghostTotal(a) ? b : a) : null;
+}
 async function pickGhost() {
   S.ghost = null; $('ghostInfo').textContent = '';
   const mode = $('selGhost').value, src = $('selGhostSrc').value;
   try { localStorage.setItem('polku_ghost', JSON.stringify({ mode, src })); } catch {}
   if (!S.route || mode === 'off') { renderGhostBadge(); return; }
-  const n = Math.floor(S.route.len / GHOST_STEP) * 0.98;
-  let cands = (await ridesAll()).filter(r => r.route === S.route.name && r.complete);
-  if (src === 'all') cands = cands.concat((await ghostsFor(S.route)).filter(g => g.t.length - 1 >= n));
-  if (mode === '30d') { const lim = Date.now() - 30 * 864e5; cands = cands.filter(r => Date.parse(r.date) >= lim); }
-  if (!cands.length) { $('ghostInfo').textContent = 'No suitable rides for this route'; renderGhostBadge(); return; }
-  const total = r => r.t[Math.min(r.t.length - 1, Math.floor(S.route.len / GHOST_STEP))];
-  S.ghost = cands.reduce((a, b) => total(b) < total(a) ? b : a);
-  const g = S.ghost;
+  if (S.route.test) { const t = []; for (let i = 0; i <= S.route.len / GHOST_STEP + 2; i++) t.push(i * GHOST_STEP / 8);
+    S.ghost = { test: true, source: 'test', date: new Date().toISOString(), t }; $('ghostInfo').textContent = 'Sound test: scripted ghost'; renderGhostBadge(); return; }
+  S.ghost = await bestGhost(mode, src);
+  if (!S.ghost) { $('ghostInfo').textContent = 'No suitable rides for this route'; renderGhostBadge(); return; }
+  const g = S.ghost, total = ghostTotal;
   $('ghostInfo').textContent = `${g.source === 'raakki' ? 'RÄÄKKI' : 'outdoor'} ${new Date(g.date).toLocaleDateString('en-GB')}` +
     `${g.bike ? ' · ' + (BIKES[g.bike]?.short || g.bike) : ''} · ${fmtTime(total(g))}`;
   lastDraw = 0; renderGhostBadge();
 }
-const ghostT = d => { const t = S.ghost.t, x = d / GHOST_STEP, i = Math.floor(x);
+const ghostT = d => { if (S.ghost.test) { const b = d - testGhostDist(); return lapEl() + b / Math.max(3, S.speed); }
+  const t = S.ghost.t, x = d / GHOST_STEP, i = Math.floor(x);
   return i + 1 < t.length ? t[i] + (t[i + 1] - t[i]) * (x - i) : t[t.length - 1]; };
 function ghostDist(el) {                       // where the ghost is at my elapsed time
+  if (S.ghost.test) return testGhostDist();
   const t = S.ghost.t; if (el >= t[t.length - 1]) return (t.length - 1) * GHOST_STEP;
   let lo = 0, hi = t.length - 1;
   while (hi - lo > 1) { const m = (lo + hi) >> 1; if (t[m] <= el) lo = m; else hi = m; }
   return (lo + (el - t[lo]) / Math.max(1e-6, t[hi] - t[lo])) * GHOST_STEP;
 }
 function ghostActive() { return S.ghost && S.route && (S.loop || S.dist < S.route.len) && (S.ghost.t.length - 1) * GHOST_STEP >= routeDist(); }
-// laps: the record ghost starts again with every lap; from lap 2 my own previous lap rides along (orange)
+// laps: the record ghost starts again with every lap; from lap 2 my best finished lap rides along (orange)
 const curLap = () => S.loop && S.route ? Math.floor(S.dist / S.route.len) + 1 : 1;
 const LAPS = { key: '', starts: [], prevKey: '', prev: null };
 const rowD = r => +(r.dm ?? r.d) || 0;
@@ -1700,14 +1738,20 @@ function lapStart(lap) {                       // my elapsed time when `lap` sta
   return S.elapsed;                            // the row is still on its way: not cached
 }
 const lapEl = () => S.elapsed - lapStart(curLap());
-function prevLap() {                           // my previous lap relative to its start: {el, d} (both rising)
+function bestLapNo() {                         // the fastest of my finished laps (1 … current-1)
   const lap = curLap(); if (lap < 2) return null;
-  const t1 = lapStart(lap); if (LAPS.starts[lap] == null) return null;
-  const k = LAPS.key + '|' + lap; if (LAPS.prevKey === k) return LAPS.prev;
-  const t0 = lapStart(lap - 1), d0 = (lap - 2) * S.route.len, el = [0], d = [0];
+  lapStart(lap); if (LAPS.starts[lap] == null) return null;
+  let best = 1, bt = Infinity;
+  for (let l = 1; l < lap; l++) { const t = lapStart(l + 1) - lapStart(l); if (t < bt) { bt = t; best = l; } }
+  return best;
+}
+function prevLap() {                           // my best finished lap (orange) relative to its start: {el, d} (both rising)
+  const lap = curLap(), b = bestLapNo(); if (b == null) return null;
+  const k = LAPS.key + '|' + lap + '|' + b; if (LAPS.prevKey === k) return LAPS.prev;
+  const t0 = lapStart(b), t1 = lapStart(b + 1), d0 = (b - 1) * S.route.len, el = [0], d = [0];
   for (const r of S.samples) { const e = +r.el; if (e > t0 && e < t1) { const dd = Math.min(S.route.len, rowD(r) - d0); if (dd >= d[d.length - 1]) { el.push(e - t0); d.push(dd); } } }
   el.push(t1 - t0); d.push(S.route.len);
-  LAPS.prevKey = k; return (LAPS.prev = { el, d });
+  LAPS.prevKey = k; return (LAPS.prev = { el, d, lap: b });
 }
 const lerpBy = (xs, ys, v) => { let lo = 0, hi = xs.length - 1; if (v <= xs[0]) return ys[0]; if (v >= xs[hi]) return ys[hi];
   while (hi - lo > 1) { const m = (lo + hi) >> 1; if (xs[m] <= v) lo = m; else hi = m; }
@@ -1715,17 +1759,23 @@ const lerpBy = (xs, ys, v) => { let lo = 0, hi = xs.length - 1; if (v <= xs[0]) 
 function prevDist() { const P = prevLap(); if (!P) return null; const e = lapEl(); return e >= P.el[P.el.length - 1] ? null : lerpBy(P.el, P.d, e); }   // null once it has finished
 function prevGap() { const P = prevLap(); return P ? lapEl() - lerpBy(P.d, P.el, routeDist()) : null; }                                                // + = I am behind
 const PREV_COL = '#ff9a3c';
-const ghostTag = () => $('selGhost').value === '30d' ? '30 days' : 'all time';
+const lapTag = () => { const b = bestLapNo(); return curLap() > 2 ? `best lap (${b})` : `lap ${b}`; };   // one finished lap: "lap 1", more: "best lap (n)"
+const ghostTag = () => { const g = S.ghost; if (g?.test) return 'sound test'; return ($('selGhost').value === '30d' ? '30d best' : 'all time best') +
+  (g ? (g.source !== 'raakki' ? ', outdoor' : '') + ' ' + new Date(g.date).toLocaleDateString('fi-FI') : ''); };
+const GHOST_COL = '#2bd3e9';
+const ghostHtml = (pre, post) => { const e = t => t.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+  const m = post.match(/^(.*?)(\s*\(.*\))(.*)$/);     // the record in brackets a little smaller, so the badge stays narrow
+  return `${e(pre)}<span style="color:${GHOST_COL}">Ghost</span>` + (m ? `${e(m[1])}<span style="font-size:.62em">${e(m[2])}</span>${e(m[3])}` : e(post)); };
 function renderGhostBadge() {
   const el = $('ghostBadge'), lb = $('lapBadge'), pg = S.elapsed > 1 ? prevGap() : null;
   if (pg == null) lb.style.display = 'none';
-  else { const a = Math.abs(Math.round(pg)); lb.style.display = ''; lb.textContent = `vs lap ${curLap() - 1}: ${Math.floor(a / 60)}:${String(a % 60).padStart(2, '0')} ${pg > 0 ? 'behind' : 'ahead'}`; }
+  else { const a = Math.abs(Math.round(pg)); lb.style.display = ''; lb.textContent = `vs ${lapTag()}: ${Math.floor(a / 60)}:${String(a % 60).padStart(2, '0')} ${pg > 0 ? 'behind' : 'ahead'}`; }
   if (!S.ghost || !S.route) { el.style.display = 'none'; return; }
   el.style.display = '';
-  if (!ghostActive() || S.elapsed < 1) { el.textContent = `Ghost (${ghostTag()}) ` + (!S.loop && S.dist >= S.route.len ? 'finished' : 'ready'); el.className = 'ghostBadge'; return; }
+  if (!ghostActive() || S.elapsed < 1) { el.innerHTML = ghostHtml('', ` (${ghostTag()}) ` + (!S.loop && S.dist >= S.route.len ? 'finished' : 'ready')); el.className = 'ghostBadge'; return; }
   const gap = Math.round(lapEl() - ghostT(routeDist()));          // + = I am behind (this lap)
   const m = Math.floor(Math.abs(gap) / 60), sec = String(Math.abs(gap) % 60).padStart(2, '0');
-  el.textContent = `${m}:${sec} ${gap > 0 ? 'behind' : 'ahead of'} ghost (${ghostTag()})`;
+  el.innerHTML = ghostHtml(`${m}:${sec} ${gap > 0 ? 'behind' : 'ahead of'} `, ` (${ghostTag()})`);
   el.className = 'ghostBadge ' + (gap > 0 ? 'behind' : 'ahead');
 }
 // ghost packs: {format:"raakki-haamut", route, ghosts:[{date, name, bike, source, t:[…]}]} → merged into the selected route
@@ -1738,6 +1788,19 @@ async function importGhostPack(pack) {
   log(`Ghosts imported: ${add.length} (route ${S.route.name})`); pickGhost();
 }
 $('selGhost').onchange = pickGhost; $('selGhostSrc').onchange = pickGhost;
+// a tap on the ghost text steps through the route's records: 30d best and all time best, RÄÄKKI rides and with outdoor rides
+async function cycleGhost() {
+  if (!S.route || S.route.test || $('selGhost').value === 'off') return;
+  const combos = [['30d', 'raakki'], ['best', 'raakki'], ['30d', 'all'], ['best', 'all']], seen = new Set(), list = [];
+  for (const [m, src] of combos) { const g = await bestGhost(m, src); if (!g) continue;
+    const id = g.date + '|' + g.source; if (seen.has(id)) continue; seen.add(id); list.push({ m, src, id }); }
+  const cur = S.ghost ? S.ghost.date + '|' + S.ghost.source : '';
+  if (list.length < 2) { setStatus('No other record for this route'); return; }
+  const i = list.findIndex(x => x.id === cur), nx = list[(i + 1) % list.length];
+  $('selGhost').value = nx.m; $('selGhostSrc').value = nx.src; await pickGhost();
+  setStatus(`Ghost: ${ghostTag()}`);
+}
+$('ghostBadge').onclick = cycleGhost;
 try { const g = JSON.parse(localStorage.getItem('polku_ghost') || 'null'); if (g) { $('selGhost').value = g.mode; $('selGhostSrc').value = g.src; } } catch {}
 
 // ---------- history backup (export / import) ----------
@@ -1801,6 +1864,8 @@ const SV = { get: k => { try { return JSON.parse(localStorage.getItem('raakki_st
     try { localStorage.setItem('raakki_strava', JSON.stringify(c)); } catch {} } };
 // What's new, listed once in the Strava description of the first upload after an update (per iPad)
 const CHANGES = {
+  'v0.50': ['"Ghost" in the ghost rider\'s colour, with the record and its date: (30d best 14.6.2024) / (all time best …)', 'Tap the ghost text to step through the route\'s records',
+    'The orange rider is your best finished lap', 'Full screen 3D: the route map in the lower left corner (tap: zoom), photos show over it', 'Demo: 🔊 Sound test route – every sound within about 10 s'],
   'v0.49': ['Sounds come back after the iPad pauses page audio; a 🔇 badge asks for a tap when it is needed'],
   'v0.48': ['Passing shouts are now recorded clips (Jester "Yeah!", Bad News "Oh no"), so they play in Bluefy', 'Passes count from 5 m, and sound at most every 20 s per rider'],
   'v0.47': ['Passing shouts: speech made more reliable on the iPad, tones if speech stays silent; the log tells which'],
@@ -1973,7 +2038,7 @@ $('btnStrava').onclick = async () => {
     fd.append('data_type', 'fit');
     fd.append('name', rideName());
     const analysis = await rideAnalysis().catch(e => { log('Analysis: ' + errText(e)); return ''; });
-    fd.append('description', `Recorded on RÄÄKKI ${VERSION}, a trainer app by Martti Vilminko · Virtual bike: ${B.name} · Rider + bike today: ${S.mass.toFixed(1)} kg`
+    fd.append('description', `Recorded on RÄÄKKI ${VERSION}, my own trainer app · Virtual bike: ${B.name} · Rider + bike today: ${S.mass.toFixed(1)} kg`
       + (analysis ? '\n\n' + analysis : '') + (newFeatures() ? '\n\n' + newFeatures() : ''));
     fd.append('sport_type', 'VirtualRide');
     fd.append('external_id', 'raakki-' + S.samples[0].t);
@@ -2270,12 +2335,15 @@ function v3Hud(x, W, H, d) {
   x.fillStyle = '#9aa'; x.font = `600 22px ${LCD}`; x.fillText(`${curLap() > 1 ? 'lap ' + curLap() + ' · ' : ''}${(routeDist() / 1000).toFixed(2)} / ${(S.route.len / 1000).toFixed(1)} km`, 34, 58);
   x.fillStyle = V3_GRADE(g); x.font = `700 64px ${LCD}`; x.fillText(`${g >= 0 ? '+' : ''}${g.toFixed(1)}%`, 30, 88);
   { const pg = S.elapsed > 1 ? prevGap() : null; if (pg != null) { const a = Math.abs(Math.round(pg));
-    x.textAlign = 'right'; x.fillStyle = PREV_COL; x.font = `700 24px ${LCD}`; x.fillText(`vs lap ${curLap() - 1}: ${pg > 0 ? '+' : '−'}${Math.floor(a / 60)}:${String(a % 60).padStart(2, '0')}`, W - 34, 122); x.textAlign = 'left'; } }
+    x.textAlign = 'right'; x.fillStyle = PREV_COL; x.font = `700 24px ${LCD}`; x.fillText(`vs ${lapTag()}: ${pg > 0 ? '+' : '−'}${Math.floor(a / 60)}:${String(a % 60).padStart(2, '0')}`, W - 34, 122); x.textAlign = 'left'; } }
   if (ghostActive() && S.elapsed > 1) {                  // same colours as the badge in the main view
     const gap = lapEl() - ghostT(routeDist()), a = Math.abs(Math.round(gap)), behind = gap > 0;
     x.textAlign = 'right'; x.fillStyle = behind ? '#ff8a80' : '#5ee39a'; x.font = `700 56px ${LCD}`;
     x.fillText(`${behind ? '+' : '−'}${Math.floor(a / 60)}:${String(a % 60).padStart(2, '0')}`, W - 34, 26);
-    x.font = `600 22px ${LCD}`; x.fillText(`${behind ? 'behind' : 'ahead of'} ghost (${ghostTag()})`, W - 34, 88); x.textAlign = 'left';
+    x.font = `600 22px ${LCD}`;                          // "behind Ghost (…)": Ghost in the ghost rider's own colour
+    const t1 = `${behind ? 'behind' : 'ahead of'} `, t3 = ` (${ghostTag()})`, w3 = x.measureText(t3).width, w2 = x.measureText('Ghost').width;
+    x.fillText(t3, W - 34, 88); x.fillStyle = GHOST_COL; x.fillText('Ghost', W - 34 - w3, 88);
+    x.fillStyle = behind ? '#ff8a80' : '#5ee39a'; x.fillText(t1, W - 34 - w3 - w2, 88); x.textAlign = 'left';
   }
   const y0 = H - 128, gr = GEARS[S.gear], avgV = S.elapsed > 0 ? (S.dist / S.elapsed * 3.6).toFixed(1) : '–';
   const items = [['POWER', String(Math.round(S.power)), 'W', `avg ${avgPower() ?? '–'}`], ['CADENCE', String(Math.round(S.cad)), 'rpm', S.agg.cn ? `avg ${Math.round(S.agg.c / S.agg.cn)}` : ''],
@@ -2317,6 +2385,10 @@ function v3Loop(now) {
   V3.crank += 2 * Math.PI * (S.cad || 0) / 60 * dt;
   const t0 = performance.now();
   try { v3Draw(V3.full ? $('cv3dFull') : $('cv3d'), V3.full); } catch (e) { log('3D: ' + errText(e)); V3.mode = 'map'; v3Ui(); return; }
+  if (V3.full && now - (V3.mapAt || 0) > 450) { V3.mapAt = now;     // the corner map, about twice a second like the main map
+    try { const css = getComputedStyle(document.documentElement);
+      drawMapCanvas($('cvFullMap'), V3.mapZoom, { line: '#3a3e45', acc: css.getPropertyValue('--acc').trim(), dim: css.getPropertyValue('--dim').trim(), fg: css.getPropertyValue('--fg').trim() });
+    } catch (e) { log('Full screen map: ' + errText(e)); } }
   const ms = performance.now() - t0; V3.ms += ms; V3.n++;
   if (V3.n >= 60) { const avg = V3.ms / V3.n;
     if (avg > 20 && V3.lod === 0) { V3.lod = 1; log(`3D: ${avg.toFixed(1)} ms/frame – lighter drawing, 20 fps`); }
@@ -2338,10 +2410,17 @@ function v3Ui() {
 for (const b of document.querySelectorAll('#viewSeg button')) b.onclick = e => { e.stopPropagation(); V3.mode = b.dataset.v; v3Ui(); };
 $('btn3dFull').onclick = e => { e.stopPropagation(); V3.full = true; v3Ui(); };
 $('btn3dExit').onclick = () => { V3.full = false; v3Ui(); };
+$('cvFullMap').onclick = () => { V3.mapZoom = !V3.mapZoom; V3.mapAt = 0; };                     // tap: 1 km zoom / whole route, as in the main view
+$('cv3dFull').onclick = e => { const b = e.currentTarget.getBoundingClientRect();              // tap on the ghost text (upper right): next record
+  if (e.clientY - b.top < 135 && e.clientX - b.left > b.width * 0.55) cycleGhost(); };
 // 📷 in full screen: exactly what is on the screen (3D view, ride data and a photo if one is showing), with the route location in EXIF
 async function v3Shot() {
   const src = $('cv3dFull'), c = document.createElement('canvas'); c.width = src.width; c.height = src.height;
   const x = c.getContext('2d'); x.drawImage(src, 0, 0);
+  { const mc = $('cvFullMap'), k = src.width / src.clientWidth, b = src.getBoundingClientRect(), q = mc.getBoundingClientRect();   // the corner map
+    const X = (q.left - b.left) * k, Y = (q.top - b.top) * k, w = q.width * k, h = q.height * k;
+    x.save(); x.beginPath(); x.roundRect ? x.roundRect(X, Y, w, h, 12 * k) : x.rect(X, Y, w, h); x.fillStyle = 'rgba(11,13,16,.8)'; x.fill();
+    x.drawImage(mc, X, Y, w, h); x.strokeStyle = '#ffffff33'; x.lineWidth = 1.5 * k; x.stroke(); x.restore(); }
   const pp = $('photoPop'), im = $('photoImg');
   if (pp.classList.contains('show') && pp.parentNode === $('v3Full') && im.naturalWidth) {
     const k = src.width / src.clientWidth, b = src.getBoundingClientRect(), q = pp.getBoundingClientRect();
@@ -2490,16 +2569,19 @@ function soundCheck() {
   if (!SND.on || !S.running || !S.route) return;
   const rd = routeDist(), le = lapEl(), who = { ghost: ghostActive() && le > 5 ? ghostDist(le) : null, lap: le > 5 ? prevDist() : null };
   for (const [k, gd] of Object.entries(who)) {
-    const st = SND.near[k] || (SND.near[k] = { armed: true, last: null, side: 0 }), name = k === 'ghost' ? 'ghost' : 'previous lap';
+    const st = SND.near[k] || (SND.near[k] = { armed: true, last: null, side: 0 }), name = k === 'ghost' ? 'ghost' : 'lap ghost';
     if (gd == null) { st.last = null; st.side = 0; continue; }
-    const back = rd - gd, closing = st.last != null && back < st.last - 0.05; st.last = back;   // back > 0: it is behind me
+    const L = S.route.len, back = S.loop ? ((rd - gd + L * 1.5) % L) - L / 2 : rd - gd, closing = st.last != null && back < st.last - 0.05; st.last = back;   // back > 0: it is behind me
     if (back > 80 || back < -10) st.armed = true;
     else if (st.armed && closing && back > 25 && back < 60) { st.armed = false; sfx('bell'); log(`Bell: ${name} ${Math.round(back)} m behind`); }
     const side = back > 5 ? 1 : back < -5 ? -1 : st.side;          // 5 m either way: riding side by side does not flip it
     if (st.side && side !== st.side) { log(side > 0 ? `Passed the ${name}` : `The ${name} passed`);
-      if (Date.now() - (st.passAt || 0) > 20000) { st.passAt = Date.now(); sfx('pass', side > 0); } }
+      if (S.route.test || Date.now() - (st.passAt || 0) > 20000) { st.passAt = Date.now(); sfx('pass', side > 0); } }
     st.side = side;
   }
+  if (S.route.test) { const le = lapEl();                             // simulated Bluetooth loss twice a lap
+    for (const at of [45, 105]) if (SND.btT != null && SND.btT < at && le >= at) { log('Sound test: simulated Bluetooth loss'); sfx('alarm'); }
+    SND.btT = le; }
   const r = S.route, at = d => interp(r.alt, Math.min(r.alt.length - 1, d / r.step)), ahead = (at(Math.min(r.len, rd + 300)) - at(rd)) / Math.max(50, Math.min(300, r.len - rd)) * 100;
   if (ahead < 2) SND.climbArmed = true;
   else if (SND.climbArmed !== false && ahead >= 4 && S.grade >= 3) { SND.climbArmed = false; sfx('climb'); log(`Climb begins: ${ahead.toFixed(1)} % over the next 300 m`); }
