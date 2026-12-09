@@ -277,7 +277,7 @@
 
 <script>
 'use strict';
-const VERSION = 'v0.46';
+const VERSION = 'v0.47';
 document.getElementById('ver').textContent = VERSION;
 document.title = 'RÄÄKKI ' + VERSION;
 // ---------- UUIDs (Bluetooth SIG) ----------
@@ -1798,6 +1798,7 @@ const SV = { get: k => { try { return JSON.parse(localStorage.getItem('raakki_st
     try { localStorage.setItem('raakki_strava', JSON.stringify(c)); } catch {} } };
 // What's new, listed once in the Strava description of the first upload after an update (per iPad)
 const CHANGES = {
+  'v0.47': ['Passing shouts: speech made more reliable on the iPad, tones if speech stays silent; the log tells which'],
   'v0.46': ['Passing a ghost: "Yeah!" (Jester voice) – being passed: "Oh no…" (Bad News voice)', 'Stronger climb sound: war drums and brass'],
   'v0.45': ['A truer bar-end bell; sounds for a new lap, passes, climbs and a lost Bluetooth connection', 'Photo markers along the road in the 3D view', 'Finish card no longer carries the location'],
   'v0.44': ['📷 takes a picture of exactly what is on the screen, in every view', 'Bike bell when a ghost comes up from behind (Ghost rider settings)'],
@@ -2395,14 +2396,21 @@ function audio() {
   return SND.ac;
 }
 addEventListener('pointerdown', () => { if (SND.on && (!SND.ac || SND.ac.state !== 'running')) audio();
-  if (SND.on && !SND.spoke && window.speechSynthesis) { SND.spoke = true; const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } });   // iOS: sound and speech start only from a tap
-function say(text, { pitch = 1, rate = 1, voice } = {}) {
-  const sp = window.speechSynthesis; if (!sp || !window.SpeechSynthesisUtterance) return false;
+  if (SND.on && !SND.spoke && window.speechSynthesis) { SND.spoke = true; const u = new SpeechSynthesisUtterance('ok'); u.volume = 0.01; u.rate = 2; speechSynthesis.speak(u); } });   // iOS: sound and speech start only from a tap
+// speech: iOS drops an utterance spoken right after cancel(), and may stay silent without telling; the log shows what happened,
+// and if speech has not started within 1.5 s the fallback tones play instead
+function say(text, { pitch = 1, rate = 1, voice, fallback } = {}) {
+  const sp = window.speechSynthesis; if (!sp || !window.SpeechSynthesisUtterance) { log('Speech: not available'); return false; }
   const u = new SpeechSynthesisUtterance(text), vs = sp.getVoices();
   u.voice = (voice && vs.find(v => voice.test(v.name) || voice.test(v.voiceURI))) ||
     vs.find(v => /^en-(US|GB)/.test(v.lang) && /Samantha|Daniel|Karen|Alex/.test(v.name)) || vs.find(v => /^en/.test(v.lang)) || null;
   u.lang = u.voice ? u.voice.lang : 'en-US'; u.pitch = pitch; u.rate = rate; u.volume = 1;
-  sp.cancel(); sp.speak(u); return true;
+  let started = false; const fail = why => { if (started) return; started = true; log(`Speech: ${why} – tones instead`); fallback?.(); };
+  u.onstart = () => { started = true; log(`Speech: "${text}" (${u.voice ? u.voice.name : 'default voice'})`); };
+  u.onerror = e => fail('error ' + (e.error || ''));
+  setTimeout(() => fail('did not start'), 1500);
+  if (sp.speaking || sp.pending) { sp.cancel(); setTimeout(() => sp.speak(u), 120); } else sp.speak(u);
+  return true;
 }
 function btLost(what) { if (S.running && Date.now() > (SND.quietUntil || 0)) { sfx('alarm'); log(`Alarm: ${what} lost during the ride`); } }
 // small synth parts: struck modes (sine partials, two slightly detuned → the shimmer of real metal), noise clicks, tones
@@ -2448,9 +2456,8 @@ const SFX = {
   },
   pass(up) {      // a shout from the iPad's own speech voice: a happy "Yeah!" when you pass, a resigned "Oh no…" when you are passed
     // iPad novelty voices (names as iOS shows them in Finnish or English): Jester / "Narri" cheers, Bad News / "Huonoja uutisia" mourns
-    if (say(up ? 'Yeah!' : 'Oh no…', up ? { pitch: 1.5, rate: 1.15, voice: /Narri|Jester/i } : { pitch: 0.55, rate: 0.7, voice: /Huonoja uutisia|Bad ?News/i })) return;
-    const [ac, o] = sndOut(.35), t = ac.currentTime + .02, [f1, f2] = up ? [660, 990] : [990, 660];   // no speech: two tones
-    tone(ac, o, f1, t, .13, .3); tone(ac, o, f2, t + .15, .2, .3);
+    const tones = () => { const [ac, o] = sndOut(.35), t = ac.currentTime + .02, [f1, f2] = up ? [660, 990] : [990, 660]; tone(ac, o, f1, t, .13, .3); tone(ac, o, f2, t + .15, .2, .3); };
+    if (!say(up ? 'Yeah!' : 'Oh no…', up ? { pitch: 1.5, rate: 1.15, voice: /Narri|Jester/i, fallback: tones } : { pitch: 0.55, rate: 0.7, voice: /Huonoja uutisia|Bad ?News/i, fallback: tones })) tones();
   },
   climb() {       // a climb begins: three low war drums, then a swelling brass chord
     const [ac, o] = sndOut(.8), t = ac.currentTime + .02;
