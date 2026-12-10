@@ -2617,7 +2617,8 @@ setTimeout(v3Ui, 0);
 const SND = { on: true, ac: null, near: {} };
 try { SND.on = localStorage.getItem('raakki_sound') !== '0'; } catch {}
 $('chkSound').checked = SND.on;
-$('chkSound').onchange = e => { SND.on = e.target.checked; try { localStorage.setItem('raakki_sound', SND.on ? '1' : '0'); } catch {} if (SND.on) { audio(); bell(); } };
+$('chkSound').onchange = e => { SND.on = e.target.checked; try { localStorage.setItem('raakki_sound', SND.on ? '1' : '0'); } catch {}
+  if (SND.on) { audioFresh('sounds switched on'); sndBadge(false); SFX.bell(); } };
 function audio() {
   if (!SND.ac) { try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch {}
     SND.ac = new (window.AudioContext || window.webkitAudioContext)(); }
@@ -2626,7 +2627,21 @@ function audio() {
 }
 // iOS: sound starts (and after an interruption often only restarts) from a tap; a 🔇 badge asks for that tap during a ride
 const sndBadge = (show) => $('sndBadge').classList.toggle('show', show);
-addEventListener('pointerdown', () => { if (SND.on && (!SND.ac || SND.ac.state !== 'running')) { const ac = audio(); setTimeout(() => { if (ac.state === 'running') { sndBadge(false); log('Sound back on'); } }, 300); } });
+// iOS can leave the audio stuck ('interrupted' / 'suspended') so that resume() no longer helps: then a tap builds a new one.
+// Everything happens inside the tap, because iOS only lets sound start there; a silent buffer unlocks the output.
+function audioFresh(why) {
+  try { SND.ac && SND.ac.close(); } catch {}
+  SND.ac = null; for (const k in clipBuf) delete clipBuf[k];
+  const ac = audio();
+  try { const b = ac.createBuffer(1, 1, ac.sampleRate), s = ac.createBufferSource(); s.buffer = b; s.connect(ac.destination); s.start(); } catch {}
+  log(`Sound: new audio (${why}), state ${ac.state}, session ${navigator.audioSession ? navigator.audioSession.type : '–'}`);
+  return ac;
+}
+addEventListener('pointerdown', () => {
+  if (!SND.on || (SND.ac && SND.ac.state === 'running')) return;
+  const ac = SND.ac ? audioFresh('was ' + SND.ac.state) : audio();
+  setTimeout(() => { if (ac.state === 'running') { sndBadge(false); log('Sound back on'); } else log(`Sound still ${ac.state} after the tap`); }, 400);
+});
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible' || !SND.ac) return;
   const ac = audio(); setTimeout(() => log(`Sound after returning to the page: ${ac.state}`), 800);
