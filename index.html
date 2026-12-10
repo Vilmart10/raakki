@@ -91,6 +91,10 @@
   .sndBadge.show { display:block; }
   .v3Full .fullMap { position:absolute; left:20px; bottom:148px; z-index:2; width:min(38vw, calc((100vh - 330px) * 1.5)); aspect-ratio:3/2;
     background:#0b0d10cc; border:1.5px solid #ffffff33; border-radius:12px; cursor:pointer; overflow:hidden; }
+  .v3Toast { position:absolute; left:50%; top:42%; transform:translate(-50%,-50%); z-index:6; padding:14px 26px; border-radius:14px; background:#000c;
+    border:1.5px solid #ffffff55; color:#fff; font-size:34px; font-weight:700; opacity:0; transition:opacity .25s; pointer-events:none; white-space:nowrap; }
+  .v3Toast.show { opacity:1; }
+  .v3Full .fullMap.hide { display:none; }
   .v3Full .fullMap canvas { display:block; width:100%; height:100%; }
   .v3Full .photoPop.inFull { inset:auto; left:20px; bottom:148px; z-index:3; width:min(38vw, calc((100vh - 330px) * 1.5)); aspect-ratio:3/2; border:1.5px solid #ffffff55; border-radius:12px; }
   .v3Full .photoPop.inFull .photoCap { font-size:13px; padding:8px 12px; }
@@ -214,7 +218,7 @@
 
 
 <div id="sndBadge" class="sndBadge">🔇 Tap to turn sound back on</div>
-<div id="v3Full" class="v3Full"><canvas id="cv3dFull"></canvas><div class="fullMap"><canvas id="cvFullMap"></canvas></div><button id="btn3dExit" class="btn3dExit">⤡ MAP</button><button id="btn3dShot" class="btn3dExit btn3dShot" title="Picture of this view">📷</button></div>
+<div id="v3Full" class="v3Full"><canvas id="cv3dFull"></canvas><div class="fullMap" id="fullMapBox"><canvas id="cvFullMap"></canvas></div><div id="v3Toast" class="v3Toast"></div><button id="btn3dExit" class="btn3dExit">⤡ MAP</button><button id="btn3dShot" class="btn3dExit btn3dShot" title="Picture of this view">📷</button></div>
 <div id="finishCard" class="finishCard"><div class="fcBox"><img id="finishImg" alt="Finish card">
   <div class="fcBtns"><button id="btnFinishSave" class="primary">Save photo</button><button id="btnFinishClose">Close</button></div></div></div>
 <div id="lightbox" class="lightbox"><img id="lbImg" alt=""><div id="lbCap" class="photoCap"></div><button id="lbDel" class="lbDel">🗑 Remove from RÄÄKKI</button></div>
@@ -1334,34 +1338,56 @@ async function connectClick() {
 const PLAY = [];
 const PLAY_WAYS = [['name+service', { filters: [{ namePrefix: 'Zwift Play' }], optionalServices: [ZW_SVC, 0x180F] }], ['name', { filters: [{ namePrefix: 'Zwift Play' }] }]];
 const zig = n => (n & 1) ? -(n + 1) / 2 : n / 2;
+const playAlive = p => p.dev.gatt && p.dev.gatt.connected && Date.now() - (p.lastMsg || 0) < 6000;   // a live pad sends a keep-alive every second
 function playDots() {
-  const on = PLAY.filter(p => p.dev.gatt && p.dev.gatt.connected);
+  const on = PLAY.filter(playAlive);
   $('dotPlay').classList.toggle('ok', on.length > 0);
   $('playTxt').textContent = on.length ? 'Play ' + on.map(p => p.pad || '?').sort().join('') : 'Play';
 }
+function playAdd(dev) {
+  let me = PLAY.find(p => p.dev.id === dev.id); if (me) return me;
+  me = { dev, pad: '', st: {}, lever: 0, rep: null, lastMsg: 0, want: true }; PLAY.push(me);
+  dev.addEventListener('gattserverdisconnected', () => {
+    clearInterval(me.rep); me.rep = null; playDots(); log(`Play ${me.pad || '?'} disconnected`);
+    if (me.want) { btLost('Play controller'); setTimeout(() => playSetup(me), 1500); }     // not released on purpose: try again
+  });
+  return me;
+}
+async function playSetup(me) {                   // connect (or reconnect) a known controller: no device chooser needed
+  if (me.busy) return; me.busy = true; me.want = true;
+  try {
+    const server = me.dev.gatt.connected ? me.dev.gatt : await me.dev.gatt.connect(), svc = await server.getPrimaryService(ZW_SVC);
+    const ch = await svc.getCharacteristic(ZW_ASYNC);
+    if (me.ch !== ch) { ch.addEventListener('characteristicvaluechanged', e => onPlay(me, e.target.value)); me.ch = ch; }
+    await ch.startNotifications();
+    try { const bat = await (await server.getPrimaryService(0x180F)).getCharacteristic(0x2A19); me.batt = (await bat.readValue()).getUint8(0); } catch {}
+    const rx = await svc.getCharacteristic(ZW_RX), buf = new Uint8Array(RIDE_ON);
+    if (rx.writeValueWithoutResponse) await rx.writeValueWithoutResponse(buf); else await rx.writeValue(buf);
+    me.lastMsg = Date.now();
+    log(`Play ${me.pad || ''} connected${me.batt != null ? ` (battery ${me.batt} %)` : ''}`.replace('Play  ', 'Play '));
+  } catch (e) { log(`Play ${me.pad || '?'} error: ${errText(e)}`); }
+  me.busy = false; playDots();
+}
 async function connectPlay() {
   if (!navigator.bluetooth) return;
+  // 1) controllers this page already knows, or (after a reload) that the browser remembers: no chooser
+  if (navigator.bluetooth.getDevices && PLAY.length < 2) {
+    try { for (const d of await navigator.bluetooth.getDevices()) if (/^Zwift Play/i.test(d.name || '')) playAdd(d); } catch {}
+  }
+  const dead = PLAY.filter(p => !playAlive(p));
+  if (dead.length) { setStatus('Play: reconnecting…'); for (const p of dead) await playSetup(p); if (PLAY.length >= 2) return; }
+  // 2) a new controller from the chooser (a controller still linked to the iPad does not show up there)
   let dev = null;
   for (const [label, opts] of PLAY_WAYS) {
     const t0 = performance.now();
     try { dev = await navigator.bluetooth.requestDevice(opts); break; }
     catch (e) { if (performance.now() - t0 > 700) { log('Play: ' + errText(e)); return; } log(`Play way "${label}": ${errText(e)}`); }
   }
-  if (!dev) return;
-  let me = PLAY.find(p => p.dev.id === dev.id);
-  if (!me) { me = { dev, pad: '', st: {}, lever: 0, rep: null }; PLAY.push(me);
-    dev.addEventListener('gattserverdisconnected', () => { clearInterval(me.rep); me.rep = null; playDots(); log(`Play ${me.pad || '?'} disconnected`); btLost('Play controller'); }); }
-  try {
-    const server = await dev.gatt.connect(), svc = await server.getPrimaryService(ZW_SVC);
-    const ch = await svc.getCharacteristic(ZW_ASYNC);
-    ch.addEventListener('characteristicvaluechanged', e => onPlay(me, e.target.value)); await ch.startNotifications();
-    try { const bat = await (await server.getPrimaryService(0x180F)).getCharacteristic(0x2A19); me.batt = (await bat.readValue()).getUint8(0); } catch {}
-    const rx = await svc.getCharacteristic(ZW_RX), buf = new Uint8Array(RIDE_ON);
-    if (rx.writeValueWithoutResponse) await rx.writeValueWithoutResponse(buf); else await rx.writeValue(buf);
-    log(`Play connected${me.batt != null ? ` (battery ${me.batt} %)` : ''} – press any button to tell left from right`);
-    playDots();
-  } catch (e) { log('Play error: ' + errText(e)); setStatus('Play: ' + errText(e)); }
+  if (dev) await playSetup(playAdd(dev));
 }
+// watchdog: a controller that has gone silent (iOS sometimes drops the data without a disconnect) is reconnected
+setInterval(() => { for (const p of PLAY) if (p.want && !p.busy && p.lastMsg && Date.now() - p.lastMsg > 6000) {
+  log(`Play ${p.pad || '?'} silent – reconnecting`); p.lastMsg = Date.now(); playSetup(p); } playDots(); }, 2000);
 // a held shift (side button or lever) repeats: first after 0.45 s, then every 0.3 s
 function playHold(me, d) {
   clearInterval(me.rep); me.rep = null; if (!d) return;
@@ -1371,30 +1397,40 @@ function playHold(me, d) {
 const PLAY_DO = {
   L: { 2: ['hills harder', () => playHills(+1)], 5: ['hills easier', () => playHills(-1)], 3: ['photo closed', () => { photoQueue = []; hidePhoto(); if ($('lightbox').classList.contains('show')) $('lightbox').onclick(); }],
        4: ['next photo', () => { if (photoQueue.length) { clearTimeout(photoTimer); photoTimer = null; nextPhoto(); } }] },
-  R: { 2: ['view', () => { const v = ['map', 'zoom', '3d']; V3.mode = v[(v.indexOf(V3.mode) + 1) % 3]; v3Ui(); }],
+  R: { 2: ['view', () => {
+         if (V3.full) {                                   // full screen: the corner map 1 km zoom → whole route → hidden
+           const st = V3.mapHide ? 0 : V3.mapZoom ? 1 : 2; V3.mapHide = st === 2; V3.mapZoom = st === 0; V3.mapAt = 0;
+           $('fullMapBox').classList.toggle('hide', V3.mapHide); toast(V3.mapHide ? 'Map hidden' : V3.mapZoom ? 'Map: 1 km' : 'Map: whole route'); return; }
+         const v = ['map', 'zoom', '3d']; V3.mode = v[(v.indexOf(V3.mode) + 1) % 3]; v3Ui(); }],
        3: ['full screen', () => { V3.full = !V3.full; if (V3.full && V3.mode !== '3d') V3.mode = '3d'; v3Ui(); }],
-       4: ['picture', () => $('btnShot').onclick()], 5: ['ghost record', () => cycleGhost()] },
+       4: ['picture', () => keepPicture()], 5: ['ghost record', () => cycleGhost()] },
 };
+let toastT = null;
+function toast(msg) {                            // status line; in full screen also a big note in the middle for 2 s
+  setStatus(msg);
+  if (!V3.full) return; const el = $('v3Toast'); el.textContent = msg; el.classList.add('show');
+  clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('show'), 2000);
+}
 function playHills(d) {
   const sel = $('selDiff'), i = Math.max(0, Math.min(sel.options.length - 1, sel.selectedIndex + d));
-  if (i === sel.selectedIndex) return; sel.selectedIndex = i; sel.onchange({ target: sel }); setStatus(`Hills ${sel.options[i].text}`);
+  if (i === sel.selectedIndex) return; sel.selectedIndex = i; sel.onchange({ target: sel }); toast(`Hills ${sel.options[i].text}`);
 }
 function onPlay(me, dv) {
-  const b = bytesOf(dv);
+  const b = bytesOf(dv); me.lastMsg = Date.now();
   if (b[0] === 0x19 || b[0] === 0x15) return;                  // keep-alive / battery
   if (b[0] !== 0x07) return;
+  btActiveAt = performance.now();                              // pressing Play buttons counts as use: no idle release
   const m = pbDecode(b.subarray(1)), pad = m[1] === 0 ? 'R' : 'L';
   if (me.pad !== pad) { me.pad = pad; playDots(); log(`Play: this controller is ${pad === 'L' ? 'left' : 'right'}`); }
   const was = me.st; me.st = m;
   for (const f of [2, 3, 4, 5]) if (m[f] === 0 && was[f] !== 0) { const a = PLAY_DO[pad][f]; if (a) { log(`Play ${pad}: ${a[0]}`); a[1](); } }
   if (m[6] === 0 && was[6] !== 0) playHold(me, pad === 'R' ? +1 : -1);         // side buttons: right harder, left easier
   else if (m[6] !== 0 && was[6] === 0) playHold(me, 0);
-  const v = zig(m[8] || 0), dir = v >= 60 ? 1 : v <= -60 ? -1 : Math.abs(v) < 30 ? 0 : me.lever;   // levers: left = easier, right = harder
+  const v = zig(m[8] || 0), dir = v >= 60 ? 1 : v <= -60 ? -1 : Math.abs(v) < 15 ? 0 : me.lever;   // press at 60, let go below 15   // levers: left = easier, right = harder
   if (dir !== me.lever) { me.lever = dir; if (m[6] !== 0) playHold(me, dir); if (dir) log(`Play ${pad} lever ${dir > 0 ? 'right (harder)' : 'left (easier)'}`); }
 }
 $('btnPlay').onclick = () => {
-  const on = PLAY.filter(p => p.dev.gatt && p.dev.gatt.connected);
-  if (on.length >= 2) btDisconnect('play', 'tapped'); else connectPlay();
+  if (PLAY.filter(playAlive).length >= 2) btDisconnect('play', 'tapped'); else connectPlay();
 };
 $('btnClick').onclick = () => { if ($('dotClick').classList.contains('ok')) btDisconnect('click', 'tapped'); else connectClick(); };
 
@@ -1402,9 +1438,10 @@ $('btnClick').onclick = () => { if ($('dotClick').classList.contains('ok')) btDi
 // Otherwise the iPad keeps the Hub and the Click, and Zwift (or the other iPad) cannot control them.
 function btDisconnect(which, why) {
   SND.quietUntil = Date.now() + 3000;                 // released on purpose: no alarm
+  if (which === 'play') for (const p of PLAY) p.want = false;
   const devs = which === 'play' ? PLAY.map(p => p.dev) : [{ trainer, hr: hrDevice, click }[which]];
   for (const dev of devs) try { if (dev && dev.gatt && dev.gatt.connected) dev.gatt.disconnect(); } catch {}
-  if (which === 'play') { for (const p of PLAY) { clearInterval(p.rep); p.rep = null; } playDots(); }
+  if (which === 'play') { for (const p of PLAY) { clearInterval(p.rep); p.rep = null; p.want = false; } playDots(); }
   if (which === 'trainer') { S.connected = false; cpChar = null; cpBusy = false; updateDots(); }
   if (which === 'hr') $('dotHr').classList.remove('ok');
   if (which === 'click') $('dotClick').classList.remove('ok');
@@ -1949,7 +1986,7 @@ const SV = { get: k => { try { return JSON.parse(localStorage.getItem('raakki_st
     try { localStorage.setItem('raakki_strava', JSON.stringify(c)); } catch {} } };
 // What's new, listed once in the Strava description of the first upload after an update (per iPad)
 const CHANGES = {
-  'v0.51': ['Zwift Play controllers: shifting with the side buttons or the levers, buttons for view, full screen, picture, ghost record, hills and photos', 'Full-size photo: 🗑 Remove from RÄÄKKI', 'Bigger full screen button on the map'],
+  'v0.51': ['Zwift Play controllers: shifting with the side buttons or the levers, buttons for view, full screen, picture, ghost record, hills and photos', 'Pictures taken with Play A are kept and saved together with one tap on 📷', 'Full-size photo: 🗑 Remove from RÄÄKKI', 'Bigger full screen button on the map'],
   'v0.50': ['"Ghost" in the ghost rider\'s colour, with the record and its date: (30d best 14.6.2024) / (all time best …)', 'Tap the ghost text to step through the route\'s records',
     'The orange rider is your best finished lap', 'Full screen 3D: the route map in the lower left corner (tap: zoom), photos show over it', 'Demo: 🔊 Sound test route – every sound within about 10 s'],
   'v0.49': ['Sounds come back after the iPad pauses page audio; a 🔇 badge asks for a tap when it is needed'],
@@ -2268,7 +2305,23 @@ async function withExif(blob, { lat, lon, alt, when }) {
   new DataView(app1.buffer).setUint16(2, 2 + head.length + tiff.length); app1.set(head, 4); app1.set(tiff, 4 + head.length);
   return new Blob([jpg.slice(0, 2), app1, jpg.slice(2)], { type: 'image/jpeg' });
 }
+// Play A keeps pictures here (iOS opens the save sheet only from a tap on the screen); a tap on 📷 then saves them all at once
+const PICS = [];
+function picBadge() { const n = PICS.length; $('btnShot').textContent = n ? `📷 ${n}` : '📷'; $('btn3dShot').textContent = n ? `📷 ${n}` : '📷'; }
+async function keepPicture() {
+  try { const f = await viewShot(); PICS.push(f); picBadge(); toast(`📷 ${PICS.length} kept – tap 📷 to save`); log(`Picture kept (${PICS.length})`); }
+  catch (e) { log('Picture: ' + errText(e)); toast('Picture failed'); }
+}
+async function sharePictures() {
+  const files = PICS.slice();
+  try {
+    if (navigator.canShare && navigator.canShare({ files })) { await navigator.share({ files }); }
+    else for (const f of files) await shareFile(f);
+    PICS.splice(0, files.length); picBadge(); setStatus(`${files.length} pictures saved`); log(`Pictures shared: ${files.length}`);
+  } catch (e) { if (e.name !== 'AbortError') log('Share: ' + errText(e)); }
+}
 $('btnShot').onclick = async () => {
+  if (PICS.length) return sharePictures();
   try { setStatus('Taking a picture…'); const f = await viewShot(); if (await shareFile(f)) setStatus('Picture ready'); }
   catch (e) { log('Picture: ' + errText(e)); setStatus('Picture failed'); }
 };
@@ -2548,6 +2601,7 @@ async function viewShot() {
   return new File([out], 'Raakki_' + (S.route ? S.route.name.replace(/\W+/g, '_') + '_' : '') + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.jpg', { type: 'image/jpeg' });
 }
 $('btn3dShot').onclick = async () => {
+  if (PICS.length) return sharePictures();
   try { const f = await v3Shot(); if (await shareFile(f)) setStatus('Picture of the 3D view ready'); }
   catch (e) { log('3D picture: ' + errText(e)); setStatus('Picture failed'); }
 };
