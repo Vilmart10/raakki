@@ -172,6 +172,7 @@
   <button id="btnTrainer"><span class="dot" id="dotTrainer"></span>Trainer</button>
   <button id="btnHr"><span class="dot" id="dotHr"></span>HR</button>
   <button id="btnClick"><span class="dot" id="dotClick"></span>Click</button>
+  <button id="btnPlay"><span class="dot" id="dotPlay"></span><span id="playTxt">Play</span></button>
   <button id="btnDemo">Demo</button>
   <button id="btnRun" class="run">▶ Start</button>
   <span id="status"></span><span style="flex:1"></span>
@@ -277,11 +278,6 @@
   <button id="btnStravaLogin">Log in to Strava</button>
   <button id="btnSync">Sync Strava</button><span id="syncInfo"></span>
   <button id="btnStravaLogout">Log out</button>
-</div>
-<h3>Zwift Play test</h3>
-<div class="settings">
-  <button id="btnPlayTest">🎮 Connect a Play controller</button>
-  <span class="hint">One controller per tap (left first, then right). Then press each button once, slowly, and save the log.</span>
 </div>
 <h3>Log</h3>
 <div class="settings">
@@ -1330,66 +1326,95 @@ async function connectClick() {
     $('dotClick').classList.add('ok');
   } catch (e) { log(`Click error (${step}): ${errText(e)}`); setStatus('Click: ' + errText(e)); }
 }
-// ---------- Zwift Play test (v0.51): connect each controller and log everything it sends, to map the buttons ----------
-// Same Zwift service and "RideOn" handshake as the Click. Every notification is logged raw (hex) and, for the
-// button message, as protobuf fields – but only when something changes, so one press gives one or two lines.
+// ---------- Zwift Play controllers ----------
+// Mapped from button tests (10.12.2026). Same Zwift service and "RideOn" handshake as the Click, no encryption needed.
+// Message 0x07 (protobuf): f1 = which pad (0 right, 1 left); f2..f5 = Y/up, Z/left, A/right, B/down; f6 = side button
+// (0 = pressed, 1 = up); f8 = lever, zigzag-coded −100…+100 (− = pushed to the left, + = to the right).
+// Two controllers are two Bluetooth devices: one tap of the Play button connects one; with both connected a tap releases them.
 const PLAY = [];
+const PLAY_WAYS = [['name+service', { filters: [{ namePrefix: 'Zwift Play' }], optionalServices: [ZW_SVC, 0x180F] }], ['name', { filters: [{ namePrefix: 'Zwift Play' }] }]];
+const zig = n => (n & 1) ? -(n + 1) / 2 : n / 2;
+function playDots() {
+  const on = PLAY.filter(p => p.dev.gatt && p.dev.gatt.connected);
+  $('dotPlay').classList.toggle('ok', on.length > 0);
+  $('playTxt').textContent = on.length ? 'Play ' + on.map(p => p.pad || '?').sort().join('') : 'Play';
+}
 async function connectPlay() {
-  if (!navigator.bluetooth) { log('Play: no Web Bluetooth'); return; }
-  let dev;
-  try { dev = await pickClick(); } catch (e) { log('Play pick: ' + errText(e)); return; }
-  const side = PLAY.length === 0 ? 'L' : PLAY.length === 1 ? 'R' : 'P' + (PLAY.length + 1), me = { dev, side, n: 0, last: {} };
-  PLAY.push(me);
-  dev.addEventListener('gattserverdisconnected', () => log(`Play ${side}: disconnected`));
+  if (!navigator.bluetooth) return;
+  let dev = null;
+  for (const [label, opts] of PLAY_WAYS) {
+    const t0 = performance.now();
+    try { dev = await navigator.bluetooth.requestDevice(opts); break; }
+    catch (e) { if (performance.now() - t0 > 700) { log('Play: ' + errText(e)); return; } log(`Play way "${label}": ${errText(e)}`); }
+  }
+  if (!dev) return;
+  let me = PLAY.find(p => p.dev.id === dev.id);
+  if (!me) { me = { dev, pad: '', st: {}, lever: 0, rep: null }; PLAY.push(me);
+    dev.addEventListener('gattserverdisconnected', () => { clearInterval(me.rep); me.rep = null; playDots(); log(`Play ${me.pad || '?'} disconnected`); btLost('Play controller'); }); }
   try {
-    const server = await dev.gatt.connect(); log(`Play ${side}: connected "${dev.name || '?'}" id ${dev.id}`);
-    let svcs = []; try { svcs = await server.getPrimaryServices(); } catch (e) { log('Play services: ' + errText(e)); }
-    for (const sv of svcs) { let chars = []; try { chars = await sv.getCharacteristics(); } catch {}
-      log(`Play ${side} service ${sv.uuid}: ` + chars.map(c => shortId(c.uuid) + '[' + ['read', 'write', 'writeWithoutResponse', 'notify', 'indicate'].filter(q => c.properties[q]).join(',') + ']').join(' ')); }
-    const svc = svcs.find(x => x.uuid.toLowerCase() === ZW_SVC) || await server.getPrimaryService(ZW_SVC);
-    for (const [id, name] of [[ZW_ASYNC, 'async'], [ZW_TX, 'syncTX'], [ZW_5, 'ch5'], [ZW_6, 'ch6']]) {
-      try { const ch = await svc.getCharacteristic(id);
-        ch.addEventListener('characteristicvaluechanged', e => onPlayData(me, name, e.target.value)); await ch.startNotifications(); }
-      catch (e) { log(`Play ${side} ${name}: ${errText(e)}`); }
-    }
-    try { const bat = await (await server.getPrimaryService(0x180F)).getCharacteristic(0x2A19); log(`Play ${side} battery: ${(await bat.readValue()).getUint8(0)} %`); } catch {}
+    const server = await dev.gatt.connect(), svc = await server.getPrimaryService(ZW_SVC);
+    const ch = await svc.getCharacteristic(ZW_ASYNC);
+    ch.addEventListener('characteristicvaluechanged', e => onPlay(me, e.target.value)); await ch.startNotifications();
+    try { const bat = await (await server.getPrimaryService(0x180F)).getCharacteristic(0x2A19); me.batt = (await bat.readValue()).getUint8(0); } catch {}
     const rx = await svc.getCharacteristic(ZW_RX), buf = new Uint8Array(RIDE_ON);
     if (rx.writeValueWithoutResponse) await rx.writeValueWithoutResponse(buf); else await rx.writeValue(buf);
-    log(`Play ${side}: RideOn sent – press each button once, slowly`); setStatus(`Play ${side} connected – press the buttons`);
-  } catch (e) { log(`Play ${side} error: ${errText(e)}`); setStatus('Play: ' + errText(e)); }
+    log(`Play connected${me.batt != null ? ` (battery ${me.batt} %)` : ''} – press any button to tell left from right`);
+    playDots();
+  } catch (e) { log('Play error: ' + errText(e)); setStatus('Play: ' + errText(e)); }
 }
-function onPlayData(me, name, dv) {
-  const b = bytesOf(dv), h = hex(dv);
-  if (b[0] === 0x07 || b[0] === 0x37) {                 // button status: log the fields only when they change
-    const m = pbDecode(b.subarray(1)), key = JSON.stringify(m);
-    if (key === me.lastKey) return; me.lastKey = key;
-    const diff = Object.keys(m).filter(k => me.last[k] !== undefined && me.last[k] !== m[k]).map(k => `f${k}:${me.last[k]}→${m[k]}`);
-    me.last = m;
-    log(`Play ${me.side} ${name} type ${b[0].toString(16)}: ${diff.length ? diff.join(' ') : Object.entries(m).map(([k, v]) => `f${k}=${v}`).join(' ')}  [${h}]`);
-    return;
-  }
-  if (b[0] === 0x19) return;                             // periodic battery/keep-alive
-  if (me.n++ < 60) log(`Play ${me.side} ${name}: ${h}`);
+// a held shift (side button or lever) repeats: first after 0.45 s, then every 0.3 s
+function playHold(me, d) {
+  clearInterval(me.rep); me.rep = null; if (!d) return;
+  shift(d); const t0 = Date.now();
+  me.rep = setInterval(() => { if (Date.now() - t0 > 450) shift(d); }, 300);
 }
-$('btnPlayTest').onclick = connectPlay;
+const PLAY_DO = {
+  L: { 2: ['hills harder', () => playHills(+1)], 5: ['hills easier', () => playHills(-1)], 3: ['photo closed', () => { photoQueue = []; hidePhoto(); if ($('lightbox').classList.contains('show')) $('lightbox').onclick(); }],
+       4: ['next photo', () => { if (photoQueue.length) { clearTimeout(photoTimer); photoTimer = null; nextPhoto(); } }] },
+  R: { 2: ['view', () => { const v = ['map', 'zoom', '3d']; V3.mode = v[(v.indexOf(V3.mode) + 1) % 3]; v3Ui(); }],
+       3: ['full screen', () => { V3.full = !V3.full; if (V3.full && V3.mode !== '3d') V3.mode = '3d'; v3Ui(); }],
+       4: ['picture', () => $('btnShot').onclick()], 5: ['ghost record', () => cycleGhost()] },
+};
+function playHills(d) {
+  const sel = $('selDiff'), i = Math.max(0, Math.min(sel.options.length - 1, sel.selectedIndex + d));
+  if (i === sel.selectedIndex) return; sel.selectedIndex = i; sel.onchange({ target: sel }); setStatus(`Hills ${sel.options[i].text}`);
+}
+function onPlay(me, dv) {
+  const b = bytesOf(dv);
+  if (b[0] === 0x19 || b[0] === 0x15) return;                  // keep-alive / battery
+  if (b[0] !== 0x07) return;
+  const m = pbDecode(b.subarray(1)), pad = m[1] === 0 ? 'R' : 'L';
+  if (me.pad !== pad) { me.pad = pad; playDots(); log(`Play: this controller is ${pad === 'L' ? 'left' : 'right'}`); }
+  const was = me.st; me.st = m;
+  for (const f of [2, 3, 4, 5]) if (m[f] === 0 && was[f] !== 0) { const a = PLAY_DO[pad][f]; if (a) { log(`Play ${pad}: ${a[0]}`); a[1](); } }
+  if (m[6] === 0 && was[6] !== 0) playHold(me, pad === 'R' ? +1 : -1);         // side buttons: right harder, left easier
+  else if (m[6] !== 0 && was[6] === 0) playHold(me, 0);
+  const v = zig(m[8] || 0), dir = v >= 60 ? 1 : v <= -60 ? -1 : Math.abs(v) < 30 ? 0 : me.lever;   // levers: left = easier, right = harder
+  if (dir !== me.lever) { me.lever = dir; if (m[6] !== 0) playHold(me, dir); if (dir) log(`Play ${pad} lever ${dir > 0 ? 'right (harder)' : 'left (easier)'}`); }
+}
+$('btnPlay').onclick = () => {
+  const on = PLAY.filter(p => p.dev.gatt && p.dev.gatt.connected);
+  if (on.length >= 2) btDisconnect('play', 'tapped'); else connectPlay();
+};
 $('btnClick').onclick = () => { if ($('dotClick').classList.contains('ok')) btDisconnect('click', 'tapped'); else connectClick(); };
 
 // ---------- Releasing Bluetooth: tap a connected device, idle 5 min, or leave the app ----------
 // Otherwise the iPad keeps the Hub and the Click, and Zwift (or the other iPad) cannot control them.
 function btDisconnect(which, why) {
   SND.quietUntil = Date.now() + 3000;                 // released on purpose: no alarm
-  const dev = { trainer, hr: hrDevice, click }[which];
-  try { if (dev && dev.gatt && dev.gatt.connected) dev.gatt.disconnect(); } catch {}
+  const devs = which === 'play' ? PLAY.map(p => p.dev) : [{ trainer, hr: hrDevice, click }[which]];
+  for (const dev of devs) try { if (dev && dev.gatt && dev.gatt.connected) dev.gatt.disconnect(); } catch {}
+  if (which === 'play') { for (const p of PLAY) { clearInterval(p.rep); p.rep = null; } playDots(); }
   if (which === 'trainer') { S.connected = false; cpChar = null; cpBusy = false; updateDots(); }
   if (which === 'hr') $('dotHr').classList.remove('ok');
   if (which === 'click') $('dotClick').classList.remove('ok');
   log(`Bluetooth: ${which} released (${why})`);
 }
-function btAnyConnected() { return S.connected || $('dotHr').classList.contains('ok') || $('dotClick').classList.contains('ok'); }
+function btAnyConnected() { return S.connected || $('dotHr').classList.contains('ok') || $('dotClick').classList.contains('ok') || $('dotPlay').classList.contains('ok'); }
 function btReleaseAll(why) {
   if (!btAnyConnected()) return;
-  for (const w of ['trainer', 'click', 'hr']) btDisconnect(w, why);
-  setStatus(`Bluetooth released (${why}) – tap Trainer / HR / Click to reconnect`);
+  for (const w of ['trainer', 'click', 'hr', 'play']) btDisconnect(w, why);
+  setStatus(`Bluetooth released (${why}) – tap Trainer / HR / Click / Play to reconnect`);
 }
 const BT_IDLE_MS = 5 * 60 * 1000;
 let btActiveAt = performance.now();
@@ -1924,7 +1949,7 @@ const SV = { get: k => { try { return JSON.parse(localStorage.getItem('raakki_st
     try { localStorage.setItem('raakki_strava', JSON.stringify(c)); } catch {} } };
 // What's new, listed once in the Strava description of the first upload after an update (per iPad)
 const CHANGES = {
-  'v0.51': ['Full-size photo: 🗑 Remove from RÄÄKKI', 'Bigger full screen button on the map', 'Zwift Play test in the menu'],
+  'v0.51': ['Zwift Play controllers: shifting with the side buttons or the levers, buttons for view, full screen, picture, ghost record, hills and photos', 'Full-size photo: 🗑 Remove from RÄÄKKI', 'Bigger full screen button on the map'],
   'v0.50': ['"Ghost" in the ghost rider\'s colour, with the record and its date: (30d best 14.6.2024) / (all time best …)', 'Tap the ghost text to step through the route\'s records',
     'The orange rider is your best finished lap', 'Full screen 3D: the route map in the lower left corner (tap: zoom), photos show over it', 'Demo: 🔊 Sound test route – every sound within about 10 s'],
   'v0.49': ['Sounds come back after the iPad pauses page audio; a 🔇 badge asks for a tap when it is needed'],
