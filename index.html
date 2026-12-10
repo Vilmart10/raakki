@@ -2009,6 +2009,8 @@ const CHANGES = {
 const vnum = v => v.slice(1).split('.').map(Number).reduce((a, b) => a * 1000 + b, 0);
 function newFeatures() {
   let seen = null; try { seen = localStorage.getItem('polku_announced'); } catch {}
+  try { if (!localStorage.getItem('raakki_reannounce51') && seen === 'v0.51') { seen = 'v0.49'; localStorage.setItem('polku_announced', seen); }   // once: the 10.12. test upload used them up
+    localStorage.setItem('raakki_reannounce51', '1'); } catch {}
   seen = seen || 'v0.35';
   const vs = Object.keys(CHANGES).filter(v => vnum(v) > vnum(seen) && vnum(v) <= vnum(VERSION)).sort((a, b) => vnum(a) - vnum(b));
   if (!vs.length) return '';
@@ -2175,7 +2177,7 @@ $('btnStrava').onclick = async () => {
     if (j.error) throw new Error(j.error);
     if (!j.activity_id) throw new Error('Strava is still processing – check Strava in a moment');
     S.savedCount = S.samples.length; updateRunUi(); saveRideToHistory('strava'); picReminder();
-    try { localStorage.setItem('polku_announced', VERSION); } catch {}
+    if (S.elapsed >= 15 * 60) try { localStorage.setItem('polku_announced', VERSION); } catch {}   // a short test ride (< 15 min) keeps the "New in" lists for the next real ride
     const url = 'https://www.strava.com/activities/' + j.activity_id;
     rideEndLog(); log('Strava: uploaded ' + url); setStatus('Uploaded to Strava ✓');
     $('stravaLink').href = url; $('stravaLink').style.display = '';
