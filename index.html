@@ -82,7 +82,9 @@
   .viewSeg button { padding:5px 10px; font-size:13px; font-weight:600; border-radius:0; background:#1e2126; color:#ddd; border:1px solid #50555c; margin-left:-1px; }
   .viewSeg button:first-child { border-radius:8px 0 0 8px; } .viewSeg button:last-child { border-radius:0 8px 8px 0; }
   .viewSeg button.on { background:var(--acc,#f0b33c); color:#111; border-color:transparent; }
-  .btn3dFull { position:absolute; top:8px; right:8px; z-index:3; padding:4px 9px; font-size:16px; background:#1e2126; color:#eee; border:1px solid #50555c; border-radius:8px; }
+  .btn3dFull { position:absolute; top:10px; right:10px; z-index:3; min-width:64px; min-height:52px; padding:8px 14px; font-size:28px; line-height:1; font-weight:700;
+    background:#1e2126e6; color:#fff; border:2px solid #8a929c; border-radius:12px; box-shadow:0 2px 8px #0008; }
+  .btn3dFull:active { background:#3a3f47; }
   .v3Full { position:fixed; inset:0; z-index:70; background:#000; display:none; }
   .v3Full.show { display:block; }
   .sndBadge { display:none; position:fixed; top:14px; left:50%; transform:translateX(-50%); z-index:95; background:#3a1414; color:#ffd0c8; border:1px solid #ff4a3d; border-radius:20px; padding:8px 16px; font-weight:600; font-size:16px; pointer-events:none; }
@@ -113,6 +115,8 @@
   .photoClose { position:absolute; top:8px; right:8px; z-index:2; padding:6px 12px; background:#0009; border-color:#fff3; }
   .lightbox { display:none; position:fixed; inset:0; z-index:80; background:#000; cursor:zoom-out; }
   .lightbox.show { display:block; }
+  .hint { font-size:13px; color:var(--dim); }
+  .lbDel { position:absolute; top:16px; right:16px; z-index:2; background:#000a; border-color:#fff4; color:#fff; font-size:16px; padding:10px 16px; }
   .lightbox img { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
   .photoPop { cursor:zoom-in; }
   @keyframes fadeIn { from { opacity:0 } to { opacity:1 } }
@@ -212,7 +216,7 @@
 <div id="v3Full" class="v3Full"><canvas id="cv3dFull"></canvas><div class="fullMap"><canvas id="cvFullMap"></canvas></div><button id="btn3dExit" class="btn3dExit">⤡ MAP</button><button id="btn3dShot" class="btn3dExit btn3dShot" title="Picture of this view">📷</button></div>
 <div id="finishCard" class="finishCard"><div class="fcBox"><img id="finishImg" alt="Finish card">
   <div class="fcBtns"><button id="btnFinishSave" class="primary">Save photo</button><button id="btnFinishClose">Close</button></div></div></div>
-<div id="lightbox" class="lightbox"><img id="lbImg" alt=""><div id="lbCap" class="photoCap"></div></div>
+<div id="lightbox" class="lightbox"><img id="lbImg" alt=""><div id="lbCap" class="photoCap"></div><button id="lbDel" class="lbDel">🗑 Remove from RÄÄKKI</button></div>
 <div id="menuBack" class="menuBack"></div>
 <div id="menu" class="menu">
 <div class="menuHead"><b>Menu</b><button id="btnMenuClose">✕ Close</button></div>
@@ -274,6 +278,11 @@
   <button id="btnSync">Sync Strava</button><span id="syncInfo"></span>
   <button id="btnStravaLogout">Log out</button>
 </div>
+<h3>Zwift Play test</h3>
+<div class="settings">
+  <button id="btnPlayTest">🎮 Connect a Play controller</button>
+  <span class="hint">One controller per tap (left first, then right). Then press each button once, slowly, and save the log.</span>
+</div>
 <h3>Log</h3>
 <div class="settings">
   <button id="btnLogCopy">Copy log</button>
@@ -284,7 +293,7 @@
 
 <script>
 'use strict';
-const VERSION = 'v0.50';
+const VERSION = 'v0.51';
 document.getElementById('ver').textContent = VERSION;
 document.title = 'RÄÄKKI ' + VERSION;
 // ---------- UUIDs (Bluetooth SIG) ----------
@@ -1321,6 +1330,48 @@ async function connectClick() {
     $('dotClick').classList.add('ok');
   } catch (e) { log(`Click error (${step}): ${errText(e)}`); setStatus('Click: ' + errText(e)); }
 }
+// ---------- Zwift Play test (v0.51): connect each controller and log everything it sends, to map the buttons ----------
+// Same Zwift service and "RideOn" handshake as the Click. Every notification is logged raw (hex) and, for the
+// button message, as protobuf fields – but only when something changes, so one press gives one or two lines.
+const PLAY = [];
+async function connectPlay() {
+  if (!navigator.bluetooth) { log('Play: no Web Bluetooth'); return; }
+  let dev;
+  try { dev = await pickClick(); } catch (e) { log('Play pick: ' + errText(e)); return; }
+  const side = PLAY.length === 0 ? 'L' : PLAY.length === 1 ? 'R' : 'P' + (PLAY.length + 1), me = { dev, side, n: 0, last: {} };
+  PLAY.push(me);
+  dev.addEventListener('gattserverdisconnected', () => log(`Play ${side}: disconnected`));
+  try {
+    const server = await dev.gatt.connect(); log(`Play ${side}: connected "${dev.name || '?'}" id ${dev.id}`);
+    let svcs = []; try { svcs = await server.getPrimaryServices(); } catch (e) { log('Play services: ' + errText(e)); }
+    for (const sv of svcs) { let chars = []; try { chars = await sv.getCharacteristics(); } catch {}
+      log(`Play ${side} service ${sv.uuid}: ` + chars.map(c => shortId(c.uuid) + '[' + ['read', 'write', 'writeWithoutResponse', 'notify', 'indicate'].filter(q => c.properties[q]).join(',') + ']').join(' ')); }
+    const svc = svcs.find(x => x.uuid.toLowerCase() === ZW_SVC) || await server.getPrimaryService(ZW_SVC);
+    for (const [id, name] of [[ZW_ASYNC, 'async'], [ZW_TX, 'syncTX'], [ZW_5, 'ch5'], [ZW_6, 'ch6']]) {
+      try { const ch = await svc.getCharacteristic(id);
+        ch.addEventListener('characteristicvaluechanged', e => onPlayData(me, name, e.target.value)); await ch.startNotifications(); }
+      catch (e) { log(`Play ${side} ${name}: ${errText(e)}`); }
+    }
+    try { const bat = await (await server.getPrimaryService(0x180F)).getCharacteristic(0x2A19); log(`Play ${side} battery: ${(await bat.readValue()).getUint8(0)} %`); } catch {}
+    const rx = await svc.getCharacteristic(ZW_RX), buf = new Uint8Array(RIDE_ON);
+    if (rx.writeValueWithoutResponse) await rx.writeValueWithoutResponse(buf); else await rx.writeValue(buf);
+    log(`Play ${side}: RideOn sent – press each button once, slowly`); setStatus(`Play ${side} connected – press the buttons`);
+  } catch (e) { log(`Play ${side} error: ${errText(e)}`); setStatus('Play: ' + errText(e)); }
+}
+function onPlayData(me, name, dv) {
+  const b = bytesOf(dv), h = hex(dv);
+  if (b[0] === 0x07 || b[0] === 0x37) {                 // button status: log the fields only when they change
+    const m = pbDecode(b.subarray(1)), key = JSON.stringify(m);
+    if (key === me.lastKey) return; me.lastKey = key;
+    const diff = Object.keys(m).filter(k => me.last[k] !== undefined && me.last[k] !== m[k]).map(k => `f${k}:${me.last[k]}→${m[k]}`);
+    me.last = m;
+    log(`Play ${me.side} ${name} type ${b[0].toString(16)}: ${diff.length ? diff.join(' ') : Object.entries(m).map(([k, v]) => `f${k}=${v}`).join(' ')}  [${h}]`);
+    return;
+  }
+  if (b[0] === 0x19) return;                             // periodic battery/keep-alive
+  if (me.n++ < 60) log(`Play ${me.side} ${name}: ${h}`);
+}
+$('btnPlayTest').onclick = connectPlay;
 $('btnClick').onclick = () => { if ($('dotClick').classList.contains('ok')) btDisconnect('click', 'tapped'); else connectClick(); };
 
 // ---------- Releasing Bluetooth: tap a connected device, idle 5 min, or leave the app ----------
@@ -1446,18 +1497,27 @@ function nextPhoto() {
   const p = photoQueue.shift();
   if (!p) { hidePhoto(); return; }
   $('photoImg').src = p.src; $('photoBg').src = p.src;
-  $('photoCap').textContent = lastPhotoCap = [p.caption, p.date].filter(Boolean).join(' · ');
+  $('photoCap').textContent = lastPhotoCap = [p.caption, p.date].filter(Boolean).join(' · '); curPhoto = p;
   $('photoPop').classList.add('show');
   clearTimeout(photoTimer); photoTimer = setTimeout(() => { photoTimer = null; nextPhoto(); }, photoQueue.length >= 2 ? 5000 : PHOTO_SHOW_MS);  // several at one spot → 5 s each
 }
 function hidePhoto() { clearTimeout(photoTimer); photoTimer = null; const el = $('photoPop'); if (el) el.classList.remove('show'); }
 // Tap the pop-up → full screen; the show pauses until the full-screen view is closed.
-let lbPhoto = null;
+let lbPhoto = null, curPhoto = null;
 $('photoPop').onclick = () => {
   lbPhoto = { src: $('photoImg').src, cap: $('photoCap').textContent };
   clearTimeout(photoTimer); photoTimer = null;
-  $('lbImg').src = lbPhoto.src; $('lbCap').textContent = lbPhoto.cap;
+  $('lbImg').src = lbPhoto.src; $('lbCap').textContent = lbPhoto.cap; lbPhoto.p = curPhoto;
+  $('lbDel').style.display = curPhoto && curPhoto.lib && curPhoto.id ? '' : 'none';      // library photos only; route pack photos belong to the route
   $('lightbox').classList.add('show');
+};
+$('lbDel').onclick = async e => {
+  e.stopPropagation(); const p = lbPhoto && lbPhoto.p; if (!p || !p.id) return;
+  if (!confirm('Remove this photo from RÄÄKKI? It stays in Strava.')) return;
+  await dbStore('libidx', 'readwrite', st => st.delete(p.id)); await dbStore('libimg', 'readwrite', st => st.delete(p.id));
+  S.photos = S.photos.filter(q => q !== p); photoQueue = photoQueue.filter(q => q !== p);
+  log('Photo removed from the library: ' + (p.caption || p.id)); showLibInfo(); lastDraw = 0; drawRoute();
+  $('lightbox').onclick();
 };
 $('lightbox').onclick = () => {
   $('lightbox').classList.remove('show'); lbPhoto = null;
@@ -1500,7 +1560,7 @@ async function libraryPhotosFor(route, packPhotos) {
   const imgs = await dbStore('libimg', 'readonly', st => { const out = []; let k = 0;
     for (const h of keep) { const q = st.get(h.id); q.onsuccess = () => { out[k++] = q.result; }; } return { set onsuccess(f) { f(); }, result: out }; });
   const src = new Map((imgs || []).filter(Boolean).map(r => [r.id, r.src]));
-  const res = keep.filter(h => src.has(h.id)).map(h => ({ d: h.d, src: src.get(h.id), caption: h.caption, date: h.date, lib: true }));
+  const res = keep.filter(h => src.has(h.id)).map(h => ({ id: h.id, d: h.d, src: src.get(h.id), caption: h.caption, date: h.date, lib: true }));
   if (res.length) log(`Photo library: ${res.length} photos along "${route.name}"`);
   return res;
 }
@@ -1864,6 +1924,7 @@ const SV = { get: k => { try { return JSON.parse(localStorage.getItem('raakki_st
     try { localStorage.setItem('raakki_strava', JSON.stringify(c)); } catch {} } };
 // What's new, listed once in the Strava description of the first upload after an update (per iPad)
 const CHANGES = {
+  'v0.51': ['Full-size photo: 🗑 Remove from RÄÄKKI', 'Bigger full screen button on the map', 'Zwift Play test in the menu'],
   'v0.50': ['"Ghost" in the ghost rider\'s colour, with the record and its date: (30d best 14.6.2024) / (all time best …)', 'Tap the ghost text to step through the route\'s records',
     'The orange rider is your best finished lap', 'Full screen 3D: the route map in the lower left corner (tap: zoom), photos show over it', 'Demo: 🔊 Sound test route – every sound within about 10 s'],
   'v0.49': ['Sounds come back after the iPad pauses page audio; a 🔇 badge asks for a tap when it is needed'],
@@ -2006,7 +2067,7 @@ async function stravaSync(manual = true) {
           const url = p.urls && Object.values(p.urls)[0];
           if (!p.location || p.location.length !== 2 || !url || !p.unique_id) continue;
           const src = await photoData(url), d = (p.created_at_local || a.start_date_local).slice(0, 10).split('-');
-          const rec = { id: p.unique_id, lat: p.location[0], lon: p.location[1], date: `${+d[2]}.${+d[1]}.${d[0]}`, caption: (p.caption || '').trim() || a.name };
+          const rec = { id: p.unique_id, act: String(a.id), lat: p.location[0], lon: p.location[1], date: `${+d[2]}.${+d[1]}.${d[0]}`, caption: (p.caption || '').trim() || a.name };
           await dbStore('libimg', 'readwrite', s => s.put({ id: rec.id, src }));
           await dbStore('libidx', 'readwrite', s => s.put(rec));
           nPhoto++;
