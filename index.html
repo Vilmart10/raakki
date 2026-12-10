@@ -770,7 +770,7 @@ $('btnFit').onclick = async () => {
     const bytes = buildFit(S.samples.map(s => ({ ...s, d: s.dm ?? s.d })));
     const name = 'Raakki_' + (S.route ? S.route.name.replace(/\W+/g, '_') + '_' : '') + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.fit';
     if (await shareFile(new File([bytes], name, { type: 'application/octet-stream' }))) {
-      rideEndLog(); setStatus('FIT saved: ' + name); S.savedCount = S.samples.length; updateRunUi(); saveRideToHistory('fit'); }
+      rideEndLog(); setStatus('FIT saved: ' + name); S.savedCount = S.samples.length; updateRunUi(); saveRideToHistory('fit'); picReminder(); }
   } catch (e) { log('FIT: ' + errText(e)); setStatus('Saving FIT failed'); }
 };
 $('btnSave').onclick = async () => {
@@ -1986,7 +1986,7 @@ const SV = { get: k => { try { return JSON.parse(localStorage.getItem('raakki_st
     try { localStorage.setItem('raakki_strava', JSON.stringify(c)); } catch {} } };
 // What's new, listed once in the Strava description of the first upload after an update (per iPad)
 const CHANGES = {
-  'v0.51': ['Zwift Play controllers: shifting with the side buttons or the levers, buttons for view, full screen, picture, ghost record, hills and photos', 'Pictures taken with Play A are kept and saved together with one tap on 📷', 'Full-size photo: 🗑 Remove from RÄÄKKI', 'Bigger full screen button on the map'],
+  'v0.51': ['Zwift Play controllers: shifting with the side buttons or the levers, buttons for view, full screen, picture, ghost record, hills and photos', 'Pictures taken with Play A are kept and saved together with one tap on 📷', 'Shutter sound for every new picture', 'Full-size photo: 🗑 Remove from RÄÄKKI', 'Bigger full screen button on the map'],
   'v0.50': ['"Ghost" in the ghost rider\'s colour, with the record and its date: (30d best 14.6.2024) / (all time best …)', 'Tap the ghost text to step through the route\'s records',
     'The orange rider is your best finished lap', 'Full screen 3D: the route map in the lower left corner (tap: zoom), photos show over it', 'Demo: 🔊 Sound test route – every sound within about 10 s'],
   'v0.49': ['Sounds come back after the iPad pauses page audio; a 🔇 badge asks for a tap when it is needed'],
@@ -2173,7 +2173,7 @@ $('btnStrava').onclick = async () => {
     }
     if (j.error) throw new Error(j.error);
     if (!j.activity_id) throw new Error('Strava is still processing – check Strava in a moment');
-    S.savedCount = S.samples.length; updateRunUi(); saveRideToHistory('strava');
+    S.savedCount = S.samples.length; updateRunUi(); saveRideToHistory('strava'); picReminder();
     try { localStorage.setItem('polku_announced', VERSION); } catch {}
     const url = 'https://www.strava.com/activities/' + j.activity_id;
     rideEndLog(); log('Strava: uploaded ' + url); setStatus('Uploaded to Strava ✓');
@@ -2307,9 +2307,10 @@ async function withExif(blob, { lat, lon, alt, when }) {
 }
 // Play A keeps pictures here (iOS opens the save sheet only from a tap on the screen); a tap on 📷 then saves them all at once
 const PICS = [];
+function picReminder() { if (PICS.length) setTimeout(() => toast(`📷 ${PICS.length} pictures not saved – tap 📷`), 1500); }
 function picBadge() { const n = PICS.length; $('btnShot').textContent = n ? `📷 ${n}` : '📷'; $('btn3dShot').textContent = n ? `📷 ${n}` : '📷'; }
 async function keepPicture() {
-  try { const f = await viewShot(); PICS.push(f); picBadge(); toast(`📷 ${PICS.length} kept – tap 📷 to save`); log(`Picture kept (${PICS.length})`); }
+  try { sfx('shutter'); const f = await viewShot(); PICS.push(f); picBadge(); toast(`📷 ${PICS.length} kept – tap 📷 to save`); log(`Picture kept (${PICS.length})`); }
   catch (e) { log('Picture: ' + errText(e)); toast('Picture failed'); }
 }
 async function sharePictures() {
@@ -2322,7 +2323,7 @@ async function sharePictures() {
 }
 $('btnShot').onclick = async () => {
   if (PICS.length) return sharePictures();
-  try { setStatus('Taking a picture…'); const f = await viewShot(); if (await shareFile(f)) setStatus('Picture ready'); }
+  try { sfx('shutter'); setStatus('Taking a picture…'); const f = await viewShot(); if (await shareFile(f)) setStatus('Picture ready'); }
   catch (e) { log('Picture: ' + errText(e)); setStatus('Picture failed'); }
 };
 // Finish card: made automatically when the route is completed, saved with one tap (iOS only allows saving from a tap)
@@ -2602,6 +2603,7 @@ async function viewShot() {
 }
 $('btn3dShot').onclick = async () => {
   if (PICS.length) return sharePictures();
+  sfx('shutter');
   try { const f = await v3Shot(); if (await shareFile(f)) setStatus('Picture of the 3D view ready'); }
   catch (e) { log('3D picture: ' + errText(e)); setStatus('Picture failed'); }
 };
@@ -2688,6 +2690,10 @@ const SFX = {
     const [ac, o] = sndOut(.8), t = ac.currentTime + .02;
     [0, .2, .4].forEach((d, i) => drum(ac, o, t + d, i === 2 ? .9 : .65));
     for (const f of [73.4, 110, 146.8]) saw(ac, o, f, t + .55, 1.1, .09, 250, 1800);
+  },
+  shutter() {     // a new picture: mirror up and shutter, two short clicks
+    const [ac, o] = sndOut(.7), t = ac.currentTime + .01;
+    noiseHit(ac, o, t, .035, 1800, .9); noiseHit(ac, o, t + .075, .05, 1200, .7);
   },
   alarm() {       // Bluetooth lost: three falling beeps, twice
     const [ac, o] = sndOut(.5), t = ac.currentTime + .02;
