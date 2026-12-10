@@ -1822,6 +1822,7 @@ async function bestGhost(mode, src) {          // the record for this route: mod
 }
 async function pickGhost() {
   S.ghost = null; $('ghostInfo').textContent = '';
+  try { delete SND.near.ghost; } catch {}          // another ghost is not a pass: no bell, "Yeah!" or "Oh no" for the switch
   const mode = $('selGhost').value, src = $('selGhostSrc').value;
   try { localStorage.setItem('polku_ghost', JSON.stringify({ mode, src })); } catch {}
   if (!S.route || mode === 'off') { renderGhostBadge(); return; }
@@ -2557,7 +2558,7 @@ $('cv3dFull').onclick = e => { const b = e.currentTarget.getBoundingClientRect()
 async function v3Shot() {
   const src = $('cv3dFull'), c = document.createElement('canvas'); c.width = src.width; c.height = src.height;
   const x = c.getContext('2d'); x.drawImage(src, 0, 0);
-  { const mc = $('cvFullMap'), k = src.width / src.clientWidth, b = src.getBoundingClientRect(), q = mc.getBoundingClientRect();   // the corner map
+  if (!V3.mapHide && $('cvFullMap').width && $('cvFullMap').height) { const mc = $('cvFullMap'), k = src.width / src.clientWidth, b = src.getBoundingClientRect(), q = mc.getBoundingClientRect();   // the corner map, when shown
     const X = (q.left - b.left) * k, Y = (q.top - b.top) * k, w = q.width * k, h = q.height * k;
     x.save(); x.beginPath(); x.roundRect ? x.roundRect(X, Y, w, h, 12 * k) : x.rect(X, Y, w, h); x.fillStyle = 'rgba(11,13,16,.8)'; x.fill();
     x.drawImage(mc, X, Y, w, h); x.strokeStyle = '#ffffff33'; x.lineWidth = 1.5 * k; x.stroke(); x.restore(); }
