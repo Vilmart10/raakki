@@ -1294,7 +1294,10 @@ async function connectClick() {
   if (!navigator.bluetooth) return;
   try {
     if (!click) {
-      click = await pickClick();
+      const d = await pickClick();
+      if (/^Zwift Play/i.test(d.name || '')) {               // a Play controller picked from the Click list: hand it to Play
+        log('Click list gave a Play controller – connecting it as Play'); await playSetup(playAdd(d)); return; }
+      click = d;
       click.addEventListener('gattserverdisconnected', () => { $('dotClick').classList.remove('ok'); log('Click disconnected'); btLost('Click'); });
     }
     step = 'Click connection';
@@ -1365,7 +1368,7 @@ async function playSetup(me) {                   // connect (or reconnect) a kno
     if (rx.writeValueWithoutResponse) await rx.writeValueWithoutResponse(buf); else await rx.writeValue(buf);
     me.lastMsg = Date.now();
     log(`Play ${me.pad || ''} connected${me.batt != null ? ` (battery ${me.batt} %)` : ''}`.replace('Play  ', 'Play '));
-  } catch (e) { log(`Play ${me.pad || '?'} error: ${errText(e)}`); }
+  } catch (e) { log(`Play ${me.pad || '?'} not reached (${errText(e)}) – press a button on the controller to wake it`); }
   me.busy = false; playDots();
 }
 async function connectPlay() {
@@ -1375,7 +1378,11 @@ async function connectPlay() {
     try { for (const d of await navigator.bluetooth.getDevices()) if (/^Zwift Play/i.test(d.name || '')) playAdd(d); } catch {}
   }
   const dead = PLAY.filter(p => !playAlive(p));
-  if (dead.length) { setStatus('Play: reconnecting…'); for (const p of dead) await playSetup(p); if (PLAY.length >= 2) return; }
+  if (dead.length) { setStatus('Play: reconnecting…'); for (const p of dead) await playSetup(p); }
+  // controllers that could not be reached (asleep, or a stale entry from an earlier visit) are dropped, so the chooser can offer them again
+  for (const p of PLAY.slice()) if (!(p.dev.gatt && p.dev.gatt.connected)) { p.want = false; PLAY.splice(PLAY.indexOf(p), 1); }
+  playDots();
+  if (PLAY.length >= 2) return;
   // 2) a new controller from the chooser (a controller still linked to the iPad does not show up there)
   let dev = null;
   for (const [label, opts] of PLAY_WAYS) {
@@ -2618,7 +2625,7 @@ const SND = { on: true, ac: null, near: {} };
 try { SND.on = localStorage.getItem('raakki_sound') !== '0'; } catch {}
 $('chkSound').checked = SND.on;
 $('chkSound').onchange = e => { SND.on = e.target.checked; try { localStorage.setItem('raakki_sound', SND.on ? '1' : '0'); } catch {}
-  if (SND.on) { audioFresh('sounds switched on'); sndBadge(false); SFX.bell(); } };
+  if (SND.on) { if (!SND.ac || SND.ac.state !== 'running') audioFresh('sounds switched on'); sndBadge(false); SFX.bell(); } };
 function audio() {
   if (!SND.ac) { try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch {}
     SND.ac = new (window.AudioContext || window.webkitAudioContext)(); }
@@ -2634,13 +2641,13 @@ function audioFresh(why) {
   SND.ac = null; for (const k in clipBuf) delete clipBuf[k];
   const ac = audio();
   try { const b = ac.createBuffer(1, 1, ac.sampleRate), s = ac.createBufferSource(); s.buffer = b; s.connect(ac.destination); s.start(); } catch {}
-  log(`Sound: new audio (${why}), state ${ac.state}, session ${navigator.audioSession ? navigator.audioSession.type : '–'}`);
+  setTimeout(() => log(`Sound: new audio (${why}), state ${ac.state}, session ${navigator.audioSession ? navigator.audioSession.type : '–'}`), 400);   // the state settles in a moment
   return ac;
 }
 addEventListener('pointerdown', () => {
   if (!SND.on || (SND.ac && SND.ac.state === 'running')) return;
   const ac = SND.ac ? audioFresh('was ' + SND.ac.state) : audio();
-  setTimeout(() => { if (ac.state === 'running') { sndBadge(false); log('Sound back on'); } else log(`Sound still ${ac.state} after the tap`); }, 400);
+  setTimeout(() => { if (ac.state === 'running') { sndBadge(false); log('Sound back on'); } else log(`Sound still ${ac.state} after the tap – if this repeats, restart the iPad`); }, 600);
 });
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible' || !SND.ac) return;
