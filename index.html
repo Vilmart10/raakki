@@ -255,7 +255,7 @@
 <div class="settings">
   <label>Ghost <select id="selGhost"><option value="off">No ghost</option><option value="best">Best of all time</option><option value="30d">Best of last 30 days</option></select></label>
   <label><input type="checkbox" id="chkSound"> Sounds (bell, laps, passes, climbs, Bluetooth alerts)</label>
-  <label>Rides <select id="selGhostSrc"><option value="raakki">RÄÄKKI rides only</option><option value="all">All, incl. outdoor rides</option></select></label>
+  <label>Rides <select id="selGhostSrc"><option value="raakki">RÄÄKKI rides only</option><option value="all">All, incl. outdoor and Zwift rides</option></select></label>
   <span id="ghostInfo"></span>
 </div>
 <h3>Libraries and backup</h3>
@@ -293,7 +293,7 @@
 
 <script>
 'use strict';
-const VERSION = 'v0.51';
+const VERSION = 'v0.52';
 document.getElementById('ver').textContent = VERSION;
 document.title = 'RÄÄKKI ' + VERSION;
 // ---------- UUIDs (Bluetooth SIG) ----------
@@ -547,7 +547,7 @@ async function pushTarget(force = false) {
 function shift(d) {
   const g = Math.min(RATIOS.length - 1, Math.max(0, S.gear + d));
   if (g === S.gear) return;
-  S.gear = g; S.shiftedAt = performance.now();
+  S.gear = g; S.shiftedAt = performance.now(); sfx('shift', d);
   if (S.mode === 'gears') S.target = computeTarget();
   if (S.mode !== 'sim') pushTarget(true);
   render();
@@ -605,7 +605,7 @@ function tick() {
     }
   }
   pushTarget();
-  soundCheck();
+  soundCheck(); footCheck();
   if (S.mode === 'vsim' && S.running && Math.floor(S.elapsed) % 30 === 0 && Math.floor(S.elapsed) !== Math.floor(S.elapsed - DT)) {
     const p = vsimParams(); log(`k=${S.k.toFixed(2)} grade=${p.gradeT}% Cw=${p.cw}`);
   }
@@ -1702,7 +1702,7 @@ async function ghostsFor(route) {
 // Pack: {format:"raakki-ulkoajot", version:1, step:25, rides:[{id, date, name, gear, bike, km, pts:[lat·1e5, lon·1e5, moving s, …]}]}
 async function importOutdoor(pack) {
   const rides = (pack.rides || []).filter(r => r.id && Array.isArray(r.pts) && r.pts.length >= 30);
-  await dbStore('outdoor', 'readwrite', st => { for (const r of rides) st.put({ ...r, id: String(r.id) }); });
+  await dbStore('outdoor', 'readwrite', st => { for (const r of rides) st.put({ ...r, id: String(r.id), ...(pack.source === 'zwift' ? { src: 'zwift' } : {}) }); });
   await dbStore('ghostcache', 'readwrite', st => st.clear());
   const n = (await dbStore('outdoor', 'readonly', st => st.count())) || 0;
   setStatus(`Outdoor rides: ${rides.length} imported (library ${n})`); showOutdoorInfo(); pickGhost();
@@ -1760,7 +1760,7 @@ function matchOutdoor(route, rides) {
       else { res.push(Math.round(t[k] + shift)); k++; }
     }
     if (skipped > route.len * OUT_SHORTCUT_MAX) continue;
-    out.push({ date: r.date, name: r.name, bike: r.bike, source: 'ulko', t: res, ...(skipped ? { note: `${skipped} m shortcut – estimated` } : {}) });
+    out.push({ date: r.date, name: r.name, bike: r.bike, source: r.src === 'zwift' ? 'zwift' : 'ulko', t: res, ...(skipped ? { note: `${skipped} m shortcut – estimated` } : {}) });
   }
   return out;
 }
@@ -1799,7 +1799,8 @@ async function rideRank() {
   if (k < 20) return null;                                           // under 1 km on the route
   const myT = me[k], full = k >= Math.floor(S.route.len / GHOST_STEP) * 0.98, myId = S.samples[0].t;
   const rr = (await ridesAll()).filter(r => r.route === S.route.name && r.id !== myId && r.t.length - 1 >= k).map(r => r.t[k]);
-  const out = (await ghostsFor(S.route)).filter(g => g.source !== 'raakki' && g.t.length - 1 >= k).map(g => g.t[k]);
+  const gs = await ghostsFor(S.route), pick = f => gs.filter(g => f(g.source) && g.t.length - 1 >= k).map(g => g.t[k]);
+  const out = pick(x => x !== 'raakki' && x !== 'zwift'), zw = pick(x => x === 'zwift');
   const dist = full ? `${(S.route.len / 1000).toFixed(1)} km` : `first ${(k * GHOST_STEP / 1000).toFixed(1)} km`;
   const parts = [];
   if (rr.length) { const rank = rr.filter(t => t < myT).length + 1;
@@ -1807,6 +1808,9 @@ async function rideRank() {
   if (out.length) { const f = out.filter(t => t > myT).length;
     parts.push(f === out.length ? `faster than all ${out.length} outdoor rides` : f === 0 ? `slower than all ${out.length} outdoor rides`
       : `faster than ${f} of ${out.length} outdoor rides`); }
+  if (zw.length) { const f = zw.filter(t => t > myT).length;
+    parts.push(f === zw.length ? `faster than all ${zw.length} Zwift rides` : f === 0 ? `slower than all ${zw.length} Zwift rides`
+      : `faster than ${f} of ${zw.length} Zwift rides`); }
   return { myT, full, dist, first: !rr.length, parts };
 }
 async function rideAnalysis() {
@@ -1891,7 +1895,7 @@ function prevGap() { const P = prevLap(); return P ? lapEl() - lerpBy(P.d, P.el,
 const PREV_COL = '#ff9a3c';
 const lapTag = () => { const b = bestLapNo(); return curLap() > 2 ? `best lap (${b})` : `lap ${b}`; };   // one finished lap: "lap 1", more: "best lap (n)"
 const ghostTag = () => { const g = S.ghost; if (g?.test) return 'sound test'; return ($('selGhost').value === '30d' ? '30d best' : 'all time best') +
-  (g ? (g.source !== 'raakki' ? ', outdoor' : '') + ' ' + new Date(g.date).toLocaleDateString('fi-FI') : ''); };
+  (g ? (g.source === 'zwift' ? ', Zwift' : g.source !== 'raakki' ? ', outdoor' : '') + ' ' + new Date(g.date).toLocaleDateString('fi-FI') : ''); };
 const GHOST_COL = '#2bd3e9';
 const ghostHtml = (pre, post) => { const e = t => t.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
   const m = post.match(/^(.*?)(\s*\(.*\))(.*)$/);     // the record in brackets a little smaller, so the badge stays narrow
@@ -1994,6 +1998,8 @@ const SV = { get: k => { try { return JSON.parse(localStorage.getItem('raakki_st
     try { localStorage.setItem('raakki_strava', JSON.stringify(c)); } catch {} } };
 // What's new, listed once in the Strava description of the first upload after an update (per iPad)
 const CHANGES = {
+  'v0.52': ['Zwift routes with your old Zwift rides as ghosts (import the RÄÄKKI Zwift files)', 'Gear shift sound', 'A call when a descent is about to end – time to pedal',
+    'Stopping: the rider puts a foot down with the unclip sound, and clips back in when setting off'],
   'v0.51': ['Zwift Play controllers: shifting with the side buttons or the levers, buttons for view, full screen, picture, ghost record, hills and photos', 'Pictures taken with Play A are kept and saved together with one tap on 📷', 'Shutter sound for every new picture', 'Full-size photo: 🗑 Remove from RÄÄKKI', 'Bigger full screen button on the map'],
   'v0.50': ['"Ghost" in the ghost rider\'s colour, with the record and its date: (30d best 14.6.2024) / (all time best …)', 'Tap the ghost text to step through the route\'s records',
     'The orange rider is your best finished lap', 'Full screen 3D: the route map in the lower left corner (tap: zoom), photos show over it', 'Demo: 🔊 Sound test route – every sound within about 10 s'],
@@ -2423,11 +2429,12 @@ function v3Draw(cv, full) {
     let pr = null; for (let k = 0; k <= 10; k++) { const t = k / 10 * Math.PI * 2, q = P(0.42 + Math.cos(t) * 0.12, 2.95 + Math.sin(t) * 0.12); if (pr) line(pr, q, col, 1); pr = q; }
   }
   // riders
-  const rider = (dd, col, crank, lateral, simple) => {
-    const c = at(dd), h = head(dd), pt = pitch(dd);
+  const rider = (dd, col, crank, lateral, simple, foot = 0) => {
+    const c = at(dd), h = head(dd), pt = pitch(dd), roll = 0.13 * foot;   // foot down: lean a little towards the foot
     const fw = [Math.cos(h) * Math.cos(pt), Math.sin(h) * Math.cos(pt), Math.sin(pt)], sv = [-Math.sin(h), Math.cos(h), 0], up = norm(cross(fw, sv));
     const o = [c[0] + sv[0] * lateral, c[1] + sv[1] * lateral, c[2] * V3_Z];
-    const W3 = (a, s, u) => [o[0] + fw[0] * a + sv[0] * s + up[0] * u, o[1] + fw[1] * a + sv[1] * s + up[1] * u, o[2] + fw[2] * a + sv[2] * s + up[2] * u];
+    const W3 = (a, s0, u0) => { const s = s0 * Math.cos(roll) + u0 * Math.sin(roll), u = -s0 * Math.sin(roll) + u0 * Math.cos(roll);
+      return [o[0] + fw[0] * a + sv[0] * s + up[0] * u, o[1] + fw[1] * a + sv[1] * s + up[1] * u, o[2] + fw[2] * a + sv[2] * s + up[2] * u]; };
     const L = (p, q, w = 1.3) => line(W3(...p), W3(...q), col, w);
     const poly = (pts, w = 1.3) => { for (let i = 1; i < pts.length; i++) L(pts[i - 1], pts[i], w); };
     const ring = (C, n1, n2, r1, r2, n = 12, w = 1) => { let prev = null;
@@ -2459,13 +2466,18 @@ function v3Draw(cv, full) {
     for (const s of [-0.19, 0.19]) { const el = [0.45, s * 1.05, 1.12], hand = [0.6, s, 0.93];
       tube([sh[0], s, sh[2]], el, 0.055, 0.045, 2, 5); tube(el, hand, 0.045, 0.035, 2, 5); }
     for (const [s, ph] of [[-0.11, rot], [0.11, rot + Math.PI]]) {
-      const pd = [bb[0] + Math.cos(ph) * 0.17, s, bb[2] + Math.sin(ph) * 0.17], hp = [hip[0], s, hip[2]];
-      L([bb[0], s * 0.6, bb[2]], pd, 1.4);
-      const dx = pd[0] - hp[0], du = pd[2] - hp[2], dl = Math.hypot(dx, du), k = Math.sqrt(Math.max(0, 0.46 ** 2 - (dl / 2) ** 2));
+      const cp = [bb[0] + Math.cos(ph) * 0.17, s, bb[2] + Math.sin(ph) * 0.17], hp = [hip[0], s, hip[2]];
+      L([bb[0], s * 0.6, bb[2]], cp, 1.4);
+      // the camera-side foot comes off the pedal to the ground (in the leaned frame the ground there is at u ≈ −s·sin(roll))
+      const f = s > 0 ? foot : 0, gnd = [0.08, 0.36, -0.36 * Math.sin(roll) + 0.02];
+      let pd = f ? [0, 1, 2].map(i => cp[i] + (gnd[i] - cp[i]) * f) : cp;
+      const reach = Math.hypot(pd[0] - hp[0], pd[1] - hp[1], pd[2] - hp[2]);
+      if (reach > 0.9) pd = [0, 1, 2].map(i => hp[i] + (pd[i] - hp[i]) * 0.9 / reach);           // a straight leg at most
+      const dx = pd[0] - hp[0], du = pd[2] - hp[2], dl = Math.hypot(dx, du), k = Math.sqrt(Math.max(0, 0.46 ** 2 - (Math.hypot(dl, pd[1] - hp[1]) / 2) ** 2));
       let nx = -du / dl, nu = dx / dl; if (nx < 0) { nx = -nx; nu = -nu; }
-      const knee = [(hp[0] + pd[0]) / 2 + nx * k, s, (hp[2] + pd[2]) / 2 + nu * k];
-      tube(hp, knee, 0.085, 0.06, 3, 6); tube(knee, [pd[0] - 0.03, s, pd[2] + 0.07], 0.06, 0.04, 3, 6);
-      poly([[pd[0] - 0.07, s, pd[2] + 0.06], [pd[0] + 0.12, s, pd[2] + 0.01], [pd[0] + 0.12, s, pd[2] - 0.02], [pd[0] - 0.07, s, pd[2] - 0.01], [pd[0] - 0.07, s, pd[2] + 0.06]], 1.2);
+      const knee = [(hp[0] + pd[0]) / 2 + nx * k, (hp[1] + pd[1]) / 2, (hp[2] + pd[2]) / 2 + nu * k], ps = pd[1];
+      tube(hp, knee, 0.085, 0.06, 3, 6); tube(knee, [pd[0] - 0.03, ps, pd[2] + 0.07], 0.06, 0.04, 3, 6);
+      poly([[pd[0] - 0.07, ps, pd[2] + 0.06], [pd[0] + 0.12, ps, pd[2] + 0.01], [pd[0] + 0.12, ps, pd[2] - 0.02], [pd[0] - 0.07, ps, pd[2] - 0.01], [pd[0] - 0.07, ps, pd[2] + 0.06]], 1.2);
     }
   };
   const gD = V3.g;
@@ -2473,7 +2485,7 @@ function v3Draw(cv, full) {
   if (gD != null && gD > d - 25 && gD < d + 400) rider(gD, '#2bd3e9', V3.crank + 1, -1.3, V3.lod > 0 || Math.abs(gD - d) > 50);
   const pD = V3.p;                               // my previous lap, in the lane nearest the camera
   if (pD != null && pD > d - 25 && pD < d + 400) rider(pD, PREV_COL, V3.crank + 2, 1.6, V3.lod > 0 || Math.abs(pD - d) > 50);
-  rider(d, '#ffffff', V3.crank, 0.4, false);
+  rider(d, '#ffffff', V3.crank, 0.4, false, V3.foot || 0);
   x.lineCap = 'round';
   for (const [key, p] of batch) { const i = key.lastIndexOf('|'); x.strokeStyle = key.slice(0, i); x.lineWidth = +key.slice(i + 1); x.stroke(p); }
   if (full) v3Hud(x, W, H, d);
@@ -2532,6 +2544,7 @@ function v3Loop(now) {
   V3.offB = (V3.offB ?? 0) + ((camT - V3.d) - (V3.offB ?? 0)) * k; V3.offF = (V3.offF ?? 0) + ((frontT - V3.d) - (V3.offF ?? 0)) * k;
   V3.cam = V3.d + V3.offB; V3.camFront = V3.d + V3.offF;
   V3.zoom += (zt - V3.zoom) * k;
+  V3.foot = (V3.foot || 0) + ((S.footDown ? 1 : 0) - (V3.foot || 0)) * Math.min(1, dt * 3);   // foot to the ground in about a second
   V3.crank += 2 * Math.PI * (S.cad || 0) / 60 * dt;
   const t0 = performance.now();
   try { v3Draw(V3.full ? $('cv3dFull') : $('cv3d'), V3.full); } catch (e) { log('3D: ' + errText(e)); V3.mode = 'map'; v3Ui(); return; }
@@ -2711,6 +2724,23 @@ const SFX = {
     const tones = () => { const [ac, o] = sndOut(.35), t = ac.currentTime + .02, [f1, f2] = up ? [660, 990] : [990, 660]; tone(ac, o, f1, t, .13, .3); tone(ac, o, f2, t + .15, .2, .3); };
     clip(up ? 'yeah' : 'ohno').catch(e => { log('Shout: ' + errText(e) + ' – tones instead'); tones(); });
   },
+  shift(d) {      // a derailleur shift: the chain ticks over to the next cog and settles with a soft clunk
+    const [ac, o] = sndOut(.55), t = ac.currentTime + .01, k = d > 0 ? 1.08 : 0.94;
+    noiseHit(ac, o, t, .012, 3800, .7); partial(ac, o, 3100 * k, .12, t, .06); partial(ac, o, 4750 * k, .07, t, .04);
+    noiseHit(ac, o, t + .045, .025, 500, .45); partial(ac, o, 820 * k, .08, t + .045, .07);
+  },
+  descentEnd() {  // the descent ends soon: a quick rising call, time to pedal
+    const [ac, o] = sndOut(.45), t = ac.currentTime + .02;
+    [523, 659, 784].forEach((f, i) => tone(ac, o, f, t + i * .12, .14, .32, f, 'triangle'));
+  },
+  unclip() {      // stopping: the cleat twists out of the pedal – a sharp click and a smaller release
+    const [ac, o] = sndOut(.8), t = ac.currentTime + .01;
+    noiseHit(ac, o, t, .009, 2600, 1); partial(ac, o, 1900, .18, t, .03); noiseHit(ac, o, t + .07, .012, 1500, .5);
+  },
+  clipIn() {      // setting off: the cleat snaps into the pedal
+    const [ac, o] = sndOut(.75), t = ac.currentTime + .01;
+    noiseHit(ac, o, t, .006, 1800, .6); noiseHit(ac, o, t + .028, .014, 2200, 1); partial(ac, o, 1500, .15, t + .028, .035);
+  },
   climb() {       // a climb begins: three low war drums, then a swelling brass chord
     const [ac, o] = sndOut(.8), t = ac.currentTime + .02;
     [0, .2, .4].forEach((d, i) => drum(ac, o, t + d, i === 2 ? .9 : .65));
@@ -2756,6 +2786,20 @@ function soundCheck() {
   const r = S.route, at = d => interp(r.alt, Math.min(r.alt.length - 1, d / r.step)), ahead = (at(Math.min(r.len, rd + 300)) - at(rd)) / Math.max(50, Math.min(300, r.len - rd)) * 100;
   if (ahead < 2) SND.climbArmed = true;
   else if (SND.climbArmed !== false && ahead >= 4 && S.grade >= 3) { SND.climbArmed = false; sfx('climb'); log(`Climb begins: ${ahead.toFixed(1)} % over the next 300 m`); }
+  // a descent ends: rolling down (≤ −2 % for at least 150 m), and about 12 s ahead the road turns flat or up → a rising call
+  if (S.grade <= -2) { if (SND.descFrom == null) SND.descFrom = rd; } else if (S.grade >= -0.5) { SND.descFrom = null; SND.descentArmed = true; }
+  if (SND.descFrom != null && rd - SND.descFrom >= 150 && SND.descentArmed !== false) {
+    const look = Math.max(80, S.speed * 12), a = Math.min(r.len, rd + look), g2 = (at(Math.min(r.len, a + 60)) - at(a)) / 60 * 100;
+    if (g2 >= 0 && a < r.len) { SND.descentArmed = false; sfx('descentEnd'); log(`Descent ends in about ${Math.round(look)} m (${g2.toFixed(1)} % ahead)`); }
+  }
+}
+// stopping and setting off: the rider puts a foot down (3D) with the unclip sound, and clips back in when moving again
+function footCheck() {
+  const now = performance.now(), v = S.speed || 0;
+  if (v < 0.3) { if (S.slowSince == null) S.slowSince = now; } else S.slowSince = null;
+  if (!S.footDown && S.slowSince != null && now - S.slowSince > 800) { S.footDown = true; if (S.wasMoving) { sfx('unclip'); log('Stopped – foot down'); } S.wasMoving = false; }
+  else if (S.footDown && v > 1.0) { S.footDown = false; if (S.running) sfx('clipIn'); }
+  if (v > 3) S.wasMoving = true;
 }
 
 // ---------- Menu ----------
