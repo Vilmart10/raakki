@@ -992,7 +992,9 @@ async function importFile(file, ask) {
   let pts, defName = file.name.replace(/\.(fit|gpx)$/i, '').replace(/_/g, ' ');
   if (head[0] === '<') { const g = parseGpx(new TextDecoder().decode(buf)); pts = g.pts; if (g.name) defName = g.name; }
   else pts = parseFit(buf);
-  const name = ask ? (prompt('Route name', defName) || '').trim() : defName.trim();
+  // Bluefy shows no default text in prompt(): the name is in the question, and an empty answer keeps it (Cancel stops the import)
+  let name = defName.trim();
+  if (ask) { const v = prompt(`Route name – leave empty for:\n${defName}`, defName); if (v === null) return; name = v.trim() || defName.trim(); }
   if (!name) return;
   const route = buildRoute(name, pts), list = loadRoutes().filter(r => r.name !== name);
   list.push(route);
