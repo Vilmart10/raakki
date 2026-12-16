@@ -2409,8 +2409,8 @@ async function ygRefresh(manual) {
     const y = new Date().getFullYear(), c = await ygFetch(y);
     localStorage.setItem('raakki_yg', JSON.stringify(c));
     log(`Year goal: ${c.n} activities, ${fiKm(c.km)} km, ${Math.round(c.h)} h in ${y}`);
-    // last year does not change any more: fetched once (again after the year changes)
-    if (!ygPrev()) { const p = await ygFetch(y - 1); localStorage.setItem('raakki_yg_prev', JSON.stringify(p)); log(`Year goal: ${y - 1} for comparison – ${p.n} activities, ${fiKm(p.km)} km, ${Math.round(p.h)} h`); }
+    // last year rarely changes: fetched once (again after the year changes) and whenever ↻ Update is tapped
+    if (manual || !ygPrev()) { const p = await ygFetch(y - 1); localStorage.setItem('raakki_yg_prev', JSON.stringify(p)); log(`Year goal: ${y - 1} for comparison – ${p.n} activities, ${fiKm(p.km)} km, ${Math.round(p.h)} h`); }
     if (manual) setStatus(`Year goal updated: ${Math.round(c.h)} h, ${fiKm(c.km)} km`);
   } catch (e) { log('Year goal: ' + errText(e)); if (manual) setStatus('Year goal update failed – see log'); }
   ygBusy = false; ygRender();
