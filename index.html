@@ -172,8 +172,17 @@
 .ygChip small{color:var(--dim);font-weight:500}
 .ygChip .bar{width:56px;height:6px;border-radius:3px;background:#2a2d32;overflow:hidden}.ygChip .bar i{display:block;height:100%;background:var(--acc)}
 body.tv .ygChip{display:none!important}
-.yg{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin:6px 0 4px}
-.yg .big{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}.yg .big b{font-size:44px;font-weight:700;letter-spacing:-.01em}.yg .big span{font-size:20px;color:var(--dim)}
+.ygWin{display:none;position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.6);overflow-y:auto;padding:max(24px,env(safe-area-inset-top)) 16px 24px}
+body.ygOpen .ygWin{display:block}
+.ygBox{max-width:1080px;margin:0 auto;background:#121417;border:1px solid var(--line);border-radius:18px;padding:20px 24px}
+.ygTop{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}.ygTop b{font-size:22px}
+.yg{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 20px;margin-bottom:12px}
+.yg .lab{font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin-bottom:4px}
+.yg.sm .big b{font-size:34px}.yg.sm .big span{font-size:17px}.yg.sm .row b{font-size:17px}
+.yg .pbar.st{display:flex;height:22px;border-radius:11px}.yg.sm .pbar.st{height:12px}.yg .pbar.st i{max-width:none;border-radius:0}
+.yg .pbar.st i:first-child{border-radius:11px 0 0 11px}
+.yg th{text-align:right;color:var(--dim);font-weight:500;font-size:13px;padding:4px}.yg th:first-child{text-align:left}
+.yg .big{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}.yg .big b{font-size:48px;font-weight:700;letter-spacing:-.01em}.yg .big span{font-size:20px;color:var(--dim)}
 .yg .pbar{position:relative;height:16px;border-radius:8px;background:#2a2d32;margin:12px 0 6px}
 .yg .pbar i{display:block;height:100%;border-radius:8px;background:var(--acc);max-width:100%}
 .yg .pbar em{position:absolute;top:-5px;width:2px;height:26px;background:#fff}
@@ -197,7 +206,7 @@ body.tv .ygChip{display:none!important}
   <button id="btnDemo">Demo</button>
   <button id="btnRun" class="run">▶ Start</button>
   <span id="status"></span><span style="flex:1"></span>
-  <button id="ygChip" class="ygChip" style="display:none"><span id="ygTxt"></span><span class="bar"><i id="ygBar"></i></span></button>
+  <button id="ygChip" class="ygChip" style="display:none"><span id="ygTxtH"></span><span class="bar"><i id="ygBarH" style="background:#5fc3d6"></i></span><span id="ygTxt"></span><span class="bar"><i id="ygBar"></i></span></button>
   <button id="btnShot" title="Ride snapshot">📷</button>
   <button id="btnMenu">☰ Menu</button>
   <button id="btnFull" title="Full screen">⛶</button>
@@ -242,11 +251,10 @@ body.tv .ygChip{display:none!important}
 <div id="finishCard" class="finishCard"><div class="fcBox"><img id="finishImg" alt="Finish card">
   <div class="fcBtns"><button id="btnFinishSave" class="primary">Save photo</button><button id="btnFinishClose">Close</button></div></div></div>
 <div id="lightbox" class="lightbox"><img id="lbImg" alt=""><div id="lbCap" class="photoCap"></div><button id="lbDel" class="lbDel">🗑 Remove from RÄÄKKI</button></div>
+<div id="ygWin" class="ygWin"><div class="ygBox"><div class="ygTop"><b id="ygHead">Year goal</b><button id="ygClose">✕ Close</button></div><div id="ygBody"></div></div></div>
 <div id="menuBack" class="menuBack"></div>
 <div id="menu" class="menu">
 <div class="menuHead"><b>Menu</b><button id="btnMenuClose">✕ Close</button></div>
-<h3 id="ygHead">Year goal</h3>
-<div class="yg" id="ygBody"><span style="color:var(--dim)">Log in to Strava to follow the year goal.</span></div>
 <h3>Ride</h3>
 <div class="settings">
   <label>Mode
@@ -1038,8 +1046,10 @@ async function importFile(file, ask) {
   const route = buildRoute(name, pts), list = loadRoutes().filter(r => r.name !== name);
   list.push(route);
   if (!saveRoutes(list)) return;
-  fillRouteSelect(name); if (ask) selectRoute(name);
   log(`Route "${name}": ${(route.len / 1000).toFixed(1)} km, ascent ${route.asc} m, ${pts.length} GPS points`);
+  // with an elevation map, a new route takes its profile from the outdoor rides straight away (original kept for restore)
+  try { const fx = await altFix(name, true); if (fx) setStatus(`Route imported – elevation from outdoor rides: ${fx}`); } catch (e) { log('Elevation: ' + errText(e)); }
+  fillRouteSelect(name); if (ask) selectRoute(name);
 }
 $('btnDelRoute').onclick = () => {
   if (!S.route || !confirm(`Delete route "${S.route.name}"?`)) return;
@@ -2186,7 +2196,8 @@ const SV = { get: k => { try { return JSON.parse(localStorage.getItem('raakki_st
     try { localStorage.setItem('raakki_strava', JSON.stringify(c)); } catch {} } };
 // What's new, listed once in the Strava description of the first upload after an update (per iPad)
 const CHANGES = {
-  'v0.53': ['Year goal: this year\'s distance from Strava (all sports) against your goal, in the menu and the top bar',
+  'v0.53': ['Year goal in its own window (tap the goal in the top bar): hours (moving time, padel included) and kilometres from Strava against your goals',
+    'New routes take their elevation from the outdoor rides automatically once the elevation map is imported',
     'Deeper ride analysis here: splits vs the best ride every 5 km, vs the last ride, pacing and heart rate drift, lap times',
     'Coasting downhill the rider tucks in – less air drag, a little more speed', 'The descent call now comes when the speed drops below 30 km/h',
     'Route elevation can be corrected from the outdoor rides (Elevation button)', 'Rename route keeps its rides, ghosts and photos',
@@ -2357,12 +2368,16 @@ async function stravaSync(manual = true) {
 $('btnSync').onclick = () => stravaSync(true);
 
 // ================= Year goal: all activities of the calendar year from Strava against a distance goal =================
-const YG_CATS = [['out', 'Outdoor cycling', '#f2b33d'], ['indoor', 'Indoor cycling', '#4f9be0'], ['walk', 'Walking & hiking', '#5cc28a'], ['ski', 'Skiing', '#c9a6ff'], ['other', 'Other', '#8a8d93']];
-const ygGoal = () => { try { return +localStorage.getItem('raakki_yg_goal') || 7000; } catch { return 7000; } };
-const ygLoad = () => { try { const c = JSON.parse(localStorage.getItem('raakki_yg') || 'null'); return c && c.year === new Date().getFullYear() ? c : null; } catch { return null; } };
+const YG_CATS = [['out', 'Outdoor cycling', '#f2b33d'], ['indoor', 'Indoor cycling', '#4f9be0'], ['walk', 'Walking & hiking', '#5cc28a'], ['ski', 'Skiing', '#c9a6ff'], ['padel', 'Padel', '#e07a9b'], ['other', 'Other', '#8a8d93']];
+const lsNum = (k, d) => { try { return +localStorage.getItem(k) || d; } catch { return d; } };
+const ygGoal = () => lsNum('raakki_yg_goal', 7000), ygWeekH = () => lsNum('raakki_yg_hweek', 5.5);
+const ygYearH = () => { const y = new Date().getFullYear(); return ygWeekH() * ((new Date(y + 1, 0, 1) - new Date(y, 0, 1)) / 864e5) / 7; };
+const ygLoad = () => { try { const c = JSON.parse(localStorage.getItem('raakki_yg') || 'null'); return c && c.year === new Date().getFullYear() && c.h != null ? c : null; } catch { return null; } };
 const fiKm = v => Math.round(v).toLocaleString('fi-FI');
+const fiH = h => { const m = Math.round(Math.abs(h) * 60), hh = Math.floor(m / 60), mm = m % 60; return mm ? `${hh} h ${mm} min` : `${hh} h`; };
 function ygCat(a) {
   const t = a.sport_type || a.type || '', txt = `${a.name || ''} ${a.external_id || ''} ${a.device_name || ''}`;
+  if (/padel/i.test(t) || /padel/i.test(a.name || '')) return ['padel'];
   if (/Ski/.test(t)) return ['ski'];
   if (t === 'Walk' || t === 'Hike') return ['walk'];
   if (t === 'VirtualRide' || (/Ride/.test(t) && a.trainer)) return ['indoor', /raakki|RÄÄKKI/i.test(txt) ? 'raakki' : /zwift/i.test(txt) ? 'zwift' : 'indoorOther'];
@@ -2374,52 +2389,61 @@ async function ygRefresh(manual) {
   if (ygBusy || !SV.get('refresh') || !/activity:read/.test(SV.get('scope') || '')) { if (manual) setStatus('Log in to Strava first'); return; }
   ygBusy = true; if ($('ygUpd')) $('ygUpd').disabled = true;
   try {
-    const y = new Date().getFullYear(), after = new Date(y, 0, 1).getTime() / 1000, c = { year: y, at: Date.now(), n: 0, km: 0, cats: {} };
+    const y = new Date().getFullYear(), after = new Date(y, 0, 1).getTime() / 1000, c = { year: y, at: Date.now(), n: 0, km: 0, h: 0, cats: {} };
     for (let page = 1; page < 20; page++) {
       const a = await svGet(`/athlete/activities?after=${after}&per_page=200&page=${page}`);
-      for (const x of a) { const km = (x.distance || 0) / 1000; if (km <= 0) continue;
-        c.n++; c.km += km;
-        for (const k of ygCat(x)) { const e = c.cats[k] || (c.cats[k] = { n: 0, km: 0 }); e.n++; e.km += km; } }
+      for (const x of a) { const km = (x.distance || 0) / 1000, h = (x.moving_time || 0) / 3600; if (km <= 0 && h <= 0) continue;
+        c.n++; c.km += km; c.h += h;
+        for (const k of ygCat(x)) { const e = c.cats[k] || (c.cats[k] = { n: 0, km: 0, h: 0 }); e.n++; e.km += km; e.h += h; } }
       if (a.length < 200) break;
     }
     localStorage.setItem('raakki_yg', JSON.stringify(c));
-    log(`Year goal: ${c.n} activities, ${fiKm(c.km)} km in ${y}`); if (manual) setStatus(`Year goal updated: ${fiKm(c.km)} km`);
+    log(`Year goal: ${c.n} activities, ${fiKm(c.km)} km, ${fiH(c.h)} in ${y}`); if (manual) setStatus(`Year goal updated: ${fiH(c.h)}, ${fiKm(c.km)} km`);
   } catch (e) { log('Year goal: ' + errText(e)); if (manual) setStatus('Year goal update failed – see log'); }
   ygBusy = false; ygRender();
 }
 function ygRender() {
-  const c = ygLoad(), goal = ygGoal(), y = new Date().getFullYear();
+  const c = ygLoad(), goal = ygGoal(), goalH = ygYearH(), y = new Date().getFullYear();
   $('ygHead').textContent = `Year goal ${y}`;
-  if (!c) { $('ygChip').style.display = 'none';
-    $('ygBody').innerHTML = `<span style="color:var(--dim)">${SV.get('refresh') ? 'Not loaded yet.' : 'Log in to Strava to follow the year goal.'}</span>` +
-      `<div class="foot"><span></span><span>Goal <input type="number" id="ygGoalIn" value="${goal}" min="100" step="100"> km &nbsp;<button id="ygUpd">↻ Update</button></span></div>`;
+  const foot = info => `<div class="foot"><span>${info}</span><span>Goal <input type="number" id="ygHIn" value="${ygWeekH()}" min="0.5" step="0.5" style="width:70px"> h / week &nbsp;
+    <input type="number" id="ygGoalIn" value="${goal}" min="100" step="100"> km &nbsp;<button id="ygUpd">↻ Update</button></span></div>`;
+  if (!c) { $('ygChip').style.display = SV.get('refresh') ? '' : 'none'; $('ygTxtH').textContent = 'Year goal'; $('ygTxt').textContent = ''; $('ygBar').parentNode.style.display = $('ygBarH').parentNode.style.display = 'none';
+    $('ygBody').innerHTML = `<div class="yg"><span style="color:var(--dim)">${SV.get('refresh') ? (ygBusy ? 'Loading from Strava…' : 'Not loaded yet.') : 'Log in to Strava to follow the year goal.'}</span>${foot('')}</div>`;
   } else {
-    const now = new Date(), y0 = new Date(y, 0, 1), y1 = new Date(y + 1, 0, 1), frac = (now - y0) / (y1 - y0);
-    const pct = c.km / goal * 100, pace = goal * frac, diff = c.km - pace, left = Math.max(0, goal - c.km), days = Math.ceil((y1 - now) / 864e5);
-    const perWeek = days > 0 ? left / (days / 7) : 0, cat = k => c.cats[k] || { n: 0, km: 0 };
-    const rows = YG_CATS.filter(([k]) => k !== 'other' || cat('other').n).map(([k, label, col]) => {
-      let h = `<tr><td><span class="sw" style="background:${col}"></span>${label}</td><td class="n">${cat(k).n}</td><td class="n">${fiKm(cat(k).km)} km</td></tr>`;
-      if (k === 'indoor') for (const [s, l] of [['raakki', 'RÄÄKKI'], ['zwift', 'Zwift'], ['indoorOther', 'Other indoor']]) if (cat(s).n)
-        h += `<tr><td class="sub">${l}</td><td class="n">${cat(s).n}</td><td class="n">${fiKm(cat(s).km)} km</td></tr>`;
+    const now = new Date(), y0 = new Date(y, 0, 1), y1 = new Date(y + 1, 0, 1), frac = (now - y0) / (y1 - y0), days = Math.ceil((y1 - now) / 864e5);
+    const cat = k => c.cats[k] || { n: 0, km: 0, h: 0 };
+    const stack = (key, tot) => YG_CATS.map(([k, , col]) => cat(k)[key] > 0 ? `<i style="width:${(cat(k)[key] / tot * 100).toFixed(2)}%;background:${col}"></i>` : '').join('');
+    const block = (lab, val, of, key, fmt, unit, sm) => {
+      const pct = val / of * 100, pace = of * frac, diff = val - pace, left = Math.max(0, of - val), perWeek = days > 0 ? left / (days / 7) : 0;
+      return `<div class="yg${sm ? ' sm' : ''}"><div class="lab">${lab}</div>
+ <div class="big"><b>${fmt(val)}${unit}</b><span>of ${fmt(of)}${unit}${key === 'h' ? ` (${String(ygWeekH()).replace('.', ',')} h / week)` : ''} · ${pct.toFixed(1)} %</span></div>
+ <div class="pbar st">${stack(key, Math.max(val, of))}<em style="left:${(frac * 100).toFixed(1)}%"></em></div>
+ <div class="row"><div>On pace today<b>${fmt(pace)}${unit}</b></div><div>${diff >= 0 ? 'Ahead of pace' : 'Behind pace'}<b class="${diff >= 0 ? 'good' : 'bad'}">${diff >= 0 ? '+' : '−'}${fmt(Math.abs(diff))}${unit}</b></div>
+  <div>To go<b>${fmt(left)}${unit}</b></div>${left > 0 ? `<div>Needed per week<b>${fmt(perWeek)}${unit}</b></div>` : ''}${sm ? '' : `<div>Days left<b>${days}</b></div>`}</div></div>`; };
+    const tr = (cls, label, e) => `<tr><td${cls}>${label}</td><td class="n">${e.n}</td><td class="n">${e.h < 1 ? fiH(e.h) : Math.round(e.h) + ' h'}</td><td class="n">${e.km > 0 ? fiKm(e.km) : '–'}</td></tr>`;
+    const rows = YG_CATS.filter(([k]) => cat(k).n || !['padel', 'other'].includes(k)).map(([k, label, col]) => {
+      let h = tr('', `<span class="sw" style="background:${col}"></span>${label}`, cat(k));
+      if (k === 'indoor') for (const [s, l] of [['raakki', 'RÄÄKKI'], ['zwift', 'Zwift'], ['indoorOther', 'Other indoor']]) if (cat(s).n) h += tr(' class="sub"', l, cat(s));
       return h; }).join('');
-    const stack = YG_CATS.map(([k, , col]) => cat(k).km ? `<i style="width:${(cat(k).km / Math.max(c.km, goal) * 100).toFixed(1)}%;background:${col}"></i>` : '').join('');
     const at = new Date(c.at);
-    $('ygBody').innerHTML = `<div class="big"><b>${fiKm(c.km)} km</b><span>of ${fiKm(goal)} km · ${pct.toFixed(1)} %</span></div>
- <div class="pbar"><i style="width:${Math.min(100, pct).toFixed(1)}%"></i><em style="left:${(frac * 100).toFixed(1)}%"></em></div>
- <div class="row"><div>On pace today<b>${fiKm(pace)} km</b></div><div>${diff >= 0 ? 'Ahead of pace' : 'Behind pace'}<b class="${diff >= 0 ? 'good' : 'bad'}">${diff >= 0 ? '+' : '−'}${fiKm(Math.abs(diff))} km</b></div>
-  <div>To go<b>${fiKm(left)} km</b></div>${left > 0 ? `<div>Needed per week<b>${fiKm(perWeek)} km</b></div>` : ''}<div>Days left<b>${days}</b></div></div>
- <div class="stack">${stack}</div><table>${rows}</table>
- <div class="foot"><span>From Strava · updated ${at.getDate()}.${at.getMonth() + 1}. ${at.getHours()}:${String(at.getMinutes()).padStart(2, '0')} · ${c.n} activities</span>
-  <span>Goal <input type="number" id="ygGoalIn" value="${goal}" min="100" step="100"> km &nbsp;<button id="ygUpd">↻ Update</button></span></div>`;
-    $('ygTxt').innerHTML = `${fiKm(c.km)} <small>/ ${fiKm(goal)} km</small>`; $('ygBar').style.width = Math.min(100, pct).toFixed(1) + '%';
+    $('ygBody').innerHTML = block('Hours · moving time', c.h, goalH, 'h', fiH, '', false) + block('Distance', c.km, goal, 'km', fiKm, ' km', true) +
+      `<div class="yg" style="padding:10px 20px 14px"><table><tr><th></th><th>activities</th><th>hours</th><th>km</th></tr>${rows}</table>
+      ${foot(`From Strava · moving time · updated ${at.getDate()}.${at.getMonth() + 1}. ${at.getHours()}:${String(at.getMinutes()).padStart(2, '0')} · ${c.n} activities`)}</div>`;
+    $('ygTxtH').innerHTML = `${Math.round(c.h)} <small>/ ${Math.round(goalH)} h</small>`; $('ygBarH').style.width = Math.min(100, c.h / goalH * 100).toFixed(1) + '%';
+    $('ygTxt').innerHTML = `${fiKm(c.km)} <small>/ ${fiKm(goal)} km</small>`; $('ygBar').style.width = Math.min(100, c.km / goal * 100).toFixed(1) + '%';
+    $('ygBar').parentNode.style.display = $('ygBarH').parentNode.style.display = '';
     $('ygChip').style.display = '';
   }
   $('ygUpd').onclick = () => ygRefresh(true);
   $('ygGoalIn').onchange = e => { const v = Math.round(+e.target.value); if (v >= 100) { try { localStorage.setItem('raakki_yg_goal', String(v)); } catch {} ygRender(); } };
+  $('ygHIn').onchange = e => { const v = +String(e.target.value).replace(',', '.'); if (v > 0) { try { localStorage.setItem('raakki_yg_hweek', String(v)); } catch {} ygRender(); } };
   $('ygUpd').disabled = ygBusy;
 }
 const ygStale = () => { const c = ygLoad(); return !c || Date.now() - c.at > 3600e3; };
-$('ygChip').onclick = () => { setMenu(true); $('menu').scrollTop = 0; };
+const ygShow = open => { document.body.classList.toggle('ygOpen', open); if (open) { ygRender(); if (ygStale() && !S.running) ygRefresh(false); } };
+$('ygChip').onclick = () => ygShow(true);
+$('ygClose').onclick = () => ygShow(false);
+$('ygWin').onclick = e => { if (e.target.id === 'ygWin') ygShow(false); };
 ygRender();
 setTimeout(() => { if (ygStale() && !S.running) ygRefresh(false); }, 6000);
 setTimeout(() => { const at = SV.get('lastSyncAt') || 0; if (Date.now() - at > 12 * 3600e3) stravaSync(false); }, 4000);
@@ -3068,7 +3092,7 @@ function footCheck() {
 }
 
 // ---------- Menu ----------
-const setMenu = open => { document.body.classList.toggle('menuOpen', open); if (open && typeof ygStale === 'function' && ygStale() && !S.running) ygRefresh(false); };
+const setMenu = open => { document.body.classList.toggle('menuOpen', open); };
 $('btnMenu').onclick = () => setMenu(true);
 $('btnMenuClose').onclick = () => setMenu(false);
 $('menuBack').onclick = () => setMenu(false);
