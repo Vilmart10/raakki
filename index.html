@@ -1448,6 +1448,10 @@ function clickBattery(pct, connecting = false) {
   if (connecting || first) log(`Click battery: ${pct} %`);
   if (pct <= CLICK_LOW && !clickWarned) { clickWarned = true; setStatus(`Click battery low (${pct} %) – replace the CR2032 soon`); }
 }
+function clickAdopt(d) {                        // the Click device, from the Click list or the Play chooser
+  click = d;
+  click.addEventListener('gattserverdisconnected', () => { $('dotClick').classList.remove('ok'); playDots(); log('Click disconnected'); btLost('Click'); });
+}
 async function connectClick() {
   if (!navigator.bluetooth) return;
   try {
@@ -1455,8 +1459,7 @@ async function connectClick() {
       const d = await pickClick();
       if (/^Zwift Play/i.test(d.name || '')) {               // a Play controller picked from the Click list: hand it to Play
         log('Click list gave a Play controller – connecting it as Play'); await playSetup(playAdd(d)); return; }
-      click = d;
-      click.addEventListener('gattserverdisconnected', () => { $('dotClick').classList.remove('ok'); log('Click disconnected'); btLost('Click'); });
+      clickAdopt(d);
     }
     step = 'Click connection';
     const server = await click.gatt.connect();
@@ -1488,7 +1491,7 @@ async function connectClick() {
     if (rx.writeValueWithoutResponse) await rx.writeValueWithoutResponse(buf);
     else await rx.writeValue(buf);
     log('RideOn sent – press the Click + and − buttons');
-    $('dotClick').classList.add('ok');
+    $('dotClick').classList.add('ok'); playDots();
   } catch (e) { log(`Click error (${step}): ${errText(e)}`); setStatus('Click: ' + errText(e)); }
 }
 // ---------- Zwift Play controllers ----------
@@ -1497,13 +1500,15 @@ async function connectClick() {
 // (0 = pressed, 1 = up); f8 = lever, zigzag-coded −100…+100 (− = pushed to the left, + = to the right).
 // Two controllers are two Bluetooth devices: one tap of the Play button connects one; with both connected a tap releases them.
 const PLAY = [];
-const PLAY_WAYS = [['name+service', { filters: [{ namePrefix: 'Zwift Play' }], optionalServices: [ZW_SVC, 0x180F] }], ['name', { filters: [{ namePrefix: 'Zwift Play' }] }]];
+const PLAY_FILTERS = [{ namePrefix: 'Zwift Play' }, { namePrefix: 'Zwift Click' }];   // the Click shows up in the Play chooser too
+const PLAY_WAYS = [['name+service', { filters: PLAY_FILTERS, optionalServices: [ZW_SVC, 0x180F] }], ['name', { filters: PLAY_FILTERS }]];
 const zig = n => (n & 1) ? -(n + 1) / 2 : n / 2;
 const playAlive = p => p.dev.gatt && p.dev.gatt.connected && Date.now() - (p.lastMsg || 0) < 6000;   // a live pad sends a keep-alive every second
 function playDots() {
   const on = PLAY.filter(playAlive);
-  $('dotPlay').classList.toggle('ok', on.length > 0);
-  $('playTxt').textContent = on.length ? 'Play ' + on.map(p => p.pad || '?').sort().join('') : 'Play';
+  const ck = $('dotClick').classList.contains('ok');
+  $('dotPlay').classList.toggle('ok', on.length > 0 || ck);
+  $('playTxt').textContent = (on.length ? 'Play ' + on.map(p => p.pad || '?').sort().join('') : 'Play') + (ck ? ' + Click' : '');
 }
 function playAdd(dev) {
   let me = PLAY.find(p => p.dev.id === dev.id); if (me) return me;
@@ -1533,8 +1538,12 @@ async function connectPlay() {
   if (!navigator.bluetooth) return;
   // 1) controllers this page already knows, or (after a reload) that the browser remembers: no chooser
   if (navigator.bluetooth.getDevices && PLAY.length < 2) {
-    try { for (const d of await navigator.bluetooth.getDevices()) if (/^Zwift Play/i.test(d.name || '')) playAdd(d); } catch {}
+    try { for (const d of await navigator.bluetooth.getDevices()) {
+      if (/^Zwift Play/i.test(d.name || '')) playAdd(d);
+      else if (/^Zwift Click/i.test(d.name || '') && !click) clickAdopt(d);
+    } } catch {}
   }
+  if (click && !$('dotClick').classList.contains('ok')) { setStatus('Click: reconnecting…'); await connectClick(); }
   const dead = PLAY.filter(p => !playAlive(p));
   if (dead.length) { setStatus('Play: reconnecting…'); for (const p of dead) await playSetup(p); }
   // controllers that could not be reached (asleep, or a stale entry from an earlier visit) are dropped, so the chooser can offer them again
@@ -1548,7 +1557,9 @@ async function connectPlay() {
     try { dev = await navigator.bluetooth.requestDevice(opts); break; }
     catch (e) { if (performance.now() - t0 > 700) { log('Play: ' + errText(e)); return; } log(`Play way "${label}": ${errText(e)}`); }
   }
-  if (dev) await playSetup(playAdd(dev));
+  if (!dev) return;
+  if (/^Zwift Click/i.test(dev.name || '')) { log('Play chooser: ' + dev.name + ' – connecting it as the Click'); clickAdopt(dev); await connectClick(); return; }
+  await playSetup(playAdd(dev));
 }
 // watchdog: a controller that has gone silent (iOS sometimes drops the data without a disconnect) is reconnected
 setInterval(() => { for (const p of PLAY) if (p.want && !p.busy && p.lastMsg && Date.now() - p.lastMsg > 6000) {
@@ -1595,6 +1606,7 @@ function onPlay(me, dv) {
   if (dir !== me.lever) { me.lever = dir; if (m[6] !== 0) playHold(me, dir); if (dir) log(`Play ${pad} lever ${dir > 0 ? 'right (harder)' : 'left (easier)'}`); }
 }
 $('btnPlay').onclick = () => {
+  // both Play pads on: a tap releases them (and the Click); otherwise it connects – the chooser lists the Play pads and the Click
   if (PLAY.filter(playAlive).length >= 2) btDisconnect('play', 'tapped'); else connectPlay();
 };
 $('btnClick').onclick = () => { if ($('dotClick').classList.contains('ok')) btDisconnect('click', 'tapped'); else connectClick(); };
@@ -1606,10 +1618,12 @@ function btDisconnect(which, why) {
   if (which === 'play') for (const p of PLAY) p.want = false;
   const devs = which === 'play' ? PLAY.map(p => p.dev) : [{ trainer, hr: hrDevice, click }[which]];
   for (const dev of devs) try { if (dev && dev.gatt && dev.gatt.connected) dev.gatt.disconnect(); } catch {}
-  if (which === 'play') { for (const p of PLAY) { clearInterval(p.rep); p.rep = null; p.want = false; } playDots(); }
+  if (which === 'play') { for (const p of PLAY) { clearInterval(p.rep); p.rep = null; p.want = false; }
+    if (why === 'tapped' && click && click.gatt && click.gatt.connected) btDisconnect('click', why);
+    playDots(); }
   if (which === 'trainer') { S.connected = false; cpChar = null; cpBusy = false; updateDots(); }
   if (which === 'hr') $('dotHr').classList.remove('ok');
-  if (which === 'click') $('dotClick').classList.remove('ok');
+  if (which === 'click') { $('dotClick').classList.remove('ok'); playDots(); }
   log(`Bluetooth: ${which} released (${why})`);
 }
 function btAnyConnected() { return S.connected || $('dotHr').classList.contains('ok') || $('dotClick').classList.contains('ok') || $('dotPlay').classList.contains('ok'); }
@@ -2203,7 +2217,8 @@ const CHANGES = {
     'Coasting downhill the rider tucks in – less air drag, a little more speed', 'The descent call now comes when the speed drops below 30 km/h',
     'Route elevation can be corrected from the outdoor rides (Elevation button)', 'Rename route keeps its rides, ghosts and photos',
     'Every ride starts on the Endurace', 'Calibration is stored during the ride',
-    'The 3D view shows the rest of the route nearby in grey: junctions and roads ridden later or earlier'],
+    'The 3D view shows the rest of the route nearby in grey: junctions and roads ridden later or earlier',
+    'The Zwift Click connects from the Play button too'],
   'v0.52': ['Zwift routes with your old Zwift rides as ghosts (import the RÄÄKKI Zwift files)', 'Gear shift sound', 'A call when a descent is about to end – time to pedal',
     'Stopping: the rider puts a foot down with the unclip sound, and clips back in when setting off'],
   'v0.51': ['Zwift Play controllers: shifting with the side buttons or the levers, buttons for view, full screen, picture, ghost record, hills and photos', 'Pictures taken with Play A are kept and saved together with one tap on 📷', 'Shutter sound for every new picture', 'Full-size photo: 🗑 Remove from RÄÄKKI', 'Bigger full screen button on the map'],
