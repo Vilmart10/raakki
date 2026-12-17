@@ -2202,7 +2202,8 @@ const CHANGES = {
     'Deeper ride analysis here: splits vs the best ride every 5 km, vs the last ride, pacing and heart rate drift, lap times',
     'Coasting downhill the rider tucks in – less air drag, a little more speed', 'The descent call now comes when the speed drops below 30 km/h',
     'Route elevation can be corrected from the outdoor rides (Elevation button)', 'Rename route keeps its rides, ghosts and photos',
-    'Every ride starts on the Endurace', 'Calibration is stored during the ride'],
+    'Every ride starts on the Endurace', 'Calibration is stored during the ride',
+    'The 3D view shows the rest of the route nearby in grey: junctions and roads ridden later or earlier'],
   'v0.52': ['Zwift routes with your old Zwift rides as ghosts (import the RÄÄKKI Zwift files)', 'Gear shift sound', 'A call when a descent is about to end – time to pedal',
     'Stopping: the rider puts a foot down with the unclip sound, and clips back in when setting off'],
   'v0.51': ['Zwift Play controllers: shifting with the side buttons or the levers, buttons for view, full screen, picture, ghost record, hills and photos', 'Pictures taken with Play A are kept and saved together with one tap on 📷', 'Shutter sound for every new picture', 'Full-size photo: 🗑 Remove from RÄÄKKI', 'Bigger full screen button on the map'],
@@ -2668,7 +2669,11 @@ function v3Prep(r) {                                   // smoothed centreline in
   for (let i = 0; i < N; i++) P[i] = [(r.lon[i] - r.lon[0]) * cl * 111320, (r.lat[i] - r.lat[0]) * 110540, r.alt[i]];
   const S2 = P.map((p, i) => { let a = 0, b = 0, c = 0, n = 0; for (let k = -3; k <= 3; k++) { const q = P[Math.max(0, Math.min(N - 1, i + k))]; a += q[0]; b += q[1]; c += q[2]; n++; } return [a / n, b / n, c / n]; });
   let minZ = Infinity; for (const p of S2) minZ = Math.min(minZ, p[2]);
-  return (r._v3 = { S: S2, N, step: r.step, len: r.len, minZ });
+  // grid of 50 m cells → route distances (every 10 m), to find the other parts of the route near the rider (junctions, roads ridden later or earlier)
+  const grid = new Map(), key = (gx, gy) => gx * 100000 + gy;
+  for (let dd = 0; dd < r.len - 1; dd += 10) { const i = Math.min(N - 1, Math.round(dd / r.step)), q = S2[i], k = key(Math.floor(q[0] / 50), Math.floor(q[1] / 50));
+    let a = grid.get(k); if (!a) grid.set(k, a = []); a.push(dd); }
+  return (r._v3 = { S: S2, N, step: r.step, len: r.len, minZ, grid, key });
 }
 function v3Draw(cv, full) {
   const r = S.route; if (!r) return;
@@ -2710,7 +2715,29 @@ function v3Draw(cv, full) {
   // road: grade-coloured surface, edges, white ties every 10 m, posts every 50 m; far part fades (lighter when thinned)
   const far = Math.min(G.len, d + (V3.lod ? 350 : 600)), minZ = G.minZ * V3_Z - 6;
   const edge = (dd, s) => { const c = at(dd), h = head(dd); return [c[0] - Math.sin(h) * s, c[1] + Math.cos(h) * s, c[2] * V3_Z]; };
-  for (let dd = Math.max(0, Math.floor((Math.min(d, dc) - 20) / 10) * 10); dd < far; dd += 10) {
+  const lo = Math.max(0, Math.floor((Math.min(d, dc) - 20) / 10) * 10);
+  // the rest of the route near the rider in grey: junctions and roads of the route ridden later or earlier.
+  // Parts that lie on the road ahead (the same road ridden twice) are left out, so one road is drawn, not two.
+  {
+    const RAD = V3.lod ? 250 : 400, pr = at(d), here = new Map();
+    for (let dd = lo; dd <= far; dd += 4) { const q = at(dd), k = Math.floor(q[0] / 10) * 100000 + Math.floor(q[1] / 10); let a = here.get(k); if (!a) here.set(k, a = []); a.push(q); }
+    const onRoad = q => { const gx = Math.floor(q[0] / 10), gy = Math.floor(q[1] / 10);            // within 5 m of the road ahead
+      for (let ax = -1; ax <= 1; ax++) for (let ay = -1; ay <= 1; ay++) for (const w of here.get((gx + ax) * 100000 + gy + ay) || []) if (Math.hypot(w[0] - q[0], w[1] - q[1]) < 5) return true; return false; };
+    const c0x = Math.floor((pr[0] - RAD) / 50), c1x = Math.floor((pr[0] + RAD) / 50), c0y = Math.floor((pr[1] - RAD) / 50), c1y = Math.floor((pr[1] + RAD) / 50);
+    for (let gx = c0x; gx <= c1x; gx++) for (let gy = c0y; gy <= c1y; gy++) {
+      const list = G.grid.get(G.key(gx, gy)); if (!list) continue;
+      for (const dd of list) {
+        if (dd >= lo - 10 && dd <= far) continue;
+        const a = at(dd), b = at(dd + 10), dist = Math.hypot(a[0] - pr[0], a[1] - pr[1]);
+        if (dist > RAD || onRoad(a) && onRoad(b)) continue;
+        const fade = Math.max(0.15, 1 - dist / RAD), a2 = Math.round(fade * 200).toString(16).padStart(2, '0');
+        const L0 = edge(dd, V3_ROAD / 2), R0 = edge(dd, -V3_ROAD / 2), L1 = edge(dd + 10, V3_ROAD / 2), R1 = edge(dd + 10, -V3_ROAD / 2);
+        fill([L0, L1, R1, R0], '#8a8d93', fade * 0.3);
+        line(L0, L1, '#9a9da3' + a2, 1.6); line(R0, R1, '#9a9da3' + a2, 1.6);
+      }
+    }
+  }
+  for (let dd = lo; dd < far; dd += 10) {
     const fade = Math.max(0.18, 1 - (dd - d) / 650), fq = Math.round(fade * 10) / 10, col = V3_GRADE(grade(Math.round(dd / G.step)));
     const L0 = edge(dd, V3_ROAD / 2), R0 = edge(dd, -V3_ROAD / 2), L1 = edge(dd + 10, V3_ROAD / 2), R1 = edge(dd + 10, -V3_ROAD / 2);
     fill([L0, L1, R1, R0], col, fq * 0.55);
