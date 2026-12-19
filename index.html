@@ -48,15 +48,15 @@
   /* normal view: power · heart rate · gear on top; grade two rows tall on the right */
   body:not(.tv) .grid { grid-template-columns:repeat(12,minmax(0,1fr)); }
   body:not(.tv) .t-power, body:not(.tv) .t-hr, body:not(.tv) .t-gear { grid-column:span 4; }
-  .t-tot { display:none; grid-column:1/-1; gap:0; padding:12px 18px; }
+  .t-tot { display:none; grid-column:1/-1; gap:0; padding:12px 18px; background:linear-gradient(120deg,#2b2311 0%,#1c1a14 55%,#151619 100%); border-color:#5a4a22; }
   body.idle:not(.tv) .t-tot { display:flex; }
   body.idle:not(.tv) .t-power, body.idle:not(.tv) .t-hr, body.idle:not(.tv) .t-gear { display:none; }
-  .t-tot .c1 { flex:1.55; padding-right:18px; min-width:0; } .t-tot .c2 { flex:1; border-left:1px solid var(--line); padding:0 18px; } .t-tot .c3 { flex:.95; min-width:0; border-left:1px solid var(--line); padding-left:18px; }
-  .t-tot .h { font-size:12px; letter-spacing:.08em; color:var(--dim); text-transform:uppercase; }
-  .t-tot .nums { display:flex; gap:26px; margin-top:8px; align-items:baseline; white-space:nowrap; }
-  .t-tot .nums b { font-size:clamp(28px,3.8vw,46px); font-weight:700; } .t-tot .nums span { color:var(--dim); font-size:17px; margin-left:4px; }
+  .t-tot .c1 { flex:1.7; padding-right:18px; min-width:0; overflow:hidden; } .t-tot .c2 { flex:1; min-width:0; border-left:1px solid #5a4a2266; padding:0 18px; } .t-tot .c3 { flex:.95; min-width:0; border-left:1px solid #5a4a2266; padding-left:18px; }
+  .t-tot .h { font-size:12px; letter-spacing:.08em; color:#c9a85a; text-transform:uppercase; }
+  .t-tot .nums { display:flex; gap:clamp(10px,1.6vw,26px); margin-top:8px; align-items:baseline; white-space:nowrap; }
+  .t-tot .nums b { font-size:clamp(24px,3.1vw,42px); font-weight:700; color:#f3e3bd; } .t-tot .nums span { color:#b9a77d; font-size:15px; margin-left:3px; }
   .t-tot table { margin-top:8px; border-collapse:collapse; width:100%; font-size:15px; color:var(--dim); } .t-tot td { padding:3px 0; } .t-tot td.n { text-align:right; color:var(--fg); padding-left:10px; white-space:nowrap; }
-  .t-tot .c3 .h { font-size:12px !important; } .t-tot .c3 div { font-size:15px; color:var(--dim); line-height:1.55; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .t-tot .c3 b { color:var(--fg); font-weight:600; }
+  .t-tot .c3 .h { font-size:12px !important; color:#c9a85a !important; } .t-tot .c3 div { font-size:15px; color:var(--dim); line-height:1.55; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .t-tot .c3 b { color:var(--fg); font-weight:600; }
   body:not(.tv) .t-cad, body:not(.tv) .t-spd, body:not(.tv) .t-time, body:not(.tv) .t-dist { grid-column:span 3; }
   body:not(.tv) .t-grade { grid-column:span 6; grid-row:span 2; display:flex; flex-direction:column; }
   body:not(.tv) .t-grade .gradeRow { flex:1; align-items:stretch; }
@@ -1990,7 +1990,21 @@ function rideTrack(samples, len) {
 const ascOf = rows => { let a = 0; for (let i = 1; i < rows.length; i++) { const d = +rows[i].alt - +rows[i - 1].alt; if (d > 0) a += d; } return a; };
 // ---------- RÄÄKKI totals: all rides in the ride history ----------
 let TOT = null;
+const routeOf = name => name.replace(/^r[aä][aä]kki\s*[-–:]\s*/i, '').replace(/\s+(virtual( ride)?|with my r[aä][aä]kki app).*$/i, '').replace(/[.!].*$/, '').trim() || name;
+function totFromStrava() {
+  const L = Object.values(raakkiList()); if (!L.length) return null;
+  const y = String(new Date().getFullYear()), m = new Date().toISOString().slice(0, 7);
+  const z = () => ({ n: 0, km: 0, h: 0, asc: 0 }), T = { all: z(), year: z(), month: z(), first: null, last: null, longest: null, byRoute: {}, src: 'Strava' };
+  for (const r of L) { const one = { date: r.d, id: r.d, route: routeOf(r.name), dist: r.km * 1000 };
+    for (const [k, ok] of [['all', true], ['year', r.d.startsWith(y)], ['month', r.d.startsWith(m)]]) if (ok) { const e = T[k]; e.n++; e.km += r.km; e.h += r.h; e.asc += r.asc; }
+    if (!T.first || r.d < T.first.date) T.first = one;
+    if (!T.last || r.d >= T.last.date) T.last = one;
+    if (!T.longest || r.km * 1000 > T.longest.dist) T.longest = one;
+    T.byRoute[one.route] = (T.byRoute[one.route] || 0) + 1; }
+  return T;
+}
 async function totCompute() {
+  const fromStrava = totFromStrava(); if (fromStrava) return fromStrava;
   const rides = (await ridesAll()).filter(r => r.source === 'raakki' || !r.source), routes = new Map(loadRoutes().map(r => [r.name, r]));
   const y = String(new Date().getFullYear()), m = new Date().toISOString().slice(0, 7);
   const z = () => ({ n: 0, km: 0, h: 0, asc: 0 }), T = { all: z(), year: z(), month: z(), first: null, last: null, longest: null, byRoute: {} };
@@ -2012,11 +2026,11 @@ async function totRefresh() { try { TOT = await totCompute(); totRender(); if (t
 function totRender() {
   const el = $('totCard'), T = TOT; if (!el) return;
   if (!T || !T.all.n) { el.innerHTML = `<div class="c1"><div class="h">RÄÄKKI</div><div style="margin-top:12px;color:var(--dim)">Your RÄÄKKI totals appear here after the first saved ride.</div></div>`; return; }
-  const km = v => Math.round(v).toLocaleString('fi-FI'), hm = h => `<b>${Math.floor(h)}</b><span>h</span> <b style="font-size:clamp(20px,2.6vw,30px)">${Math.round(h % 1 * 60)}</b><span>min</span>`;
+  const km = v => Math.round(v).toLocaleString('fi-FI'), hm = h => `<b>${Math.floor(h)}</b><span>h</span> <b style="font-size:clamp(18px,2.1vw,28px)">${Math.round(h % 1 * 60)}</b><span>min</span>`;
   const hh = h => `${Math.round(h)} h`, d = s => { const t = new Date(s); return `${t.getDate()}.${t.getMonth() + 1}.`; };
   const top = Object.entries(T.byRoute).sort((a, b) => b[1] - a[1])[0];
   const mon = new Date().toLocaleDateString('en-GB', { month: 'long' });
-  el.innerHTML = `<div class="c1"><div class="h">RÄÄKKI · all rides since ${d(T.first.date)}${new Date(T.first.date).getFullYear()}</div>
+  el.innerHTML = `<div class="c1"><div class="h">RÄÄKKI · all rides since ${d(T.first.date)}${new Date(T.first.date).getFullYear()}${T.src ? ' · from ' + T.src : ''}</div>
    <div class="nums"><div><b>${km(T.all.km)}</b><span>km</span></div><div>${hm(T.all.h)}</div><div><b>${km(T.all.asc)}</b><span>m ↑</span></div><div><b>${T.all.n}</b><span>rides</span></div></div></div>
    <div class="c2"><div class="h">This year · this month</div><table>
     <tr><td>${new Date().getFullYear()}</td><td class="n">${km(T.year.km)} km</td><td class="n">${hh(T.year.h)}</td><td class="n">${km(T.year.asc)} m</td></tr>
@@ -2561,11 +2575,17 @@ async function ygFetch(y) {
       c.n++; c.km += km; c.h += h;
       const d = String(x.start_date_local || '').slice(5, 10);          // MM-DD
       c.dkm[d] = (c.dkm[d] || 0) + km; c.dh[d] = (c.dh[d] || 0) + h;
-      for (const k of ygCat(x)) { const e = c.cats[k] || (c.cats[k] = { n: 0, km: 0, h: 0 }); e.n++; e.km += km; e.h += h; } }
+      const cats = ygCat(x); if (cats[1] === 'raakki') raakkiSeen(x);
+      for (const k of cats) { const e = c.cats[k] || (c.cats[k] = { n: 0, km: 0, h: 0 }); e.n++; e.km += km; e.h += h; } }
     if (a.length < 200) break;
   }
-  return c;
+  raakkiSave(); return c;
 }
+// RÄÄKKI rides as Strava has them (the totals card uses these when available: same numbers as Strava and Statshunters)
+let RKL = null;
+const raakkiList = () => { if (!RKL) { try { RKL = JSON.parse(localStorage.getItem('raakki_strava') || '{}'); } catch { RKL = {}; } } return RKL; };
+function raakkiSeen(x) { raakkiList()[x.id] = { d: String(x.start_date_local || '').slice(0, 10), name: x.name || '', km: (x.distance || 0) / 1000, h: (x.moving_time || 0) / 3600, asc: x.total_elevation_gain || 0 }; }
+function raakkiSave() { try { localStorage.setItem('raakki_strava', JSON.stringify(raakkiList())); } catch {} totRefresh(); }
 const ygPrev = () => { try { const c = JSON.parse(localStorage.getItem('raakki_yg_prev') || 'null'); return c && c.year === new Date().getFullYear() - 1 ? c : null; } catch { return null; } };
 async function ygRefresh(manual) {
   if (ygBusy || !SV.get('refresh') || !/activity:read/.test(SV.get('scope') || '')) { if (manual) setStatus('Log in to Strava first'); return; }
@@ -2632,7 +2652,7 @@ $('ygClose').onclick = () => ygShow(false);
 $('ygWin').onclick = e => { if (e.target.id === 'ygWin') ygShow(false); };
 ygRender();
 totRefresh(); picsRestore();
-setTimeout(() => { if (ygStale() && !S.running) ygRefresh(false); }, 6000);
+setTimeout(() => { if ((ygStale() || !Object.keys(raakkiList()).length) && !S.running) ygRefresh(false); }, 6000);
 setTimeout(() => { const at = SV.get('lastSyncAt') || 0; if (Date.now() - at > 12 * 3600e3) stravaSync(false); }, 4000);
 
 $('btnStrava').onclick = async () => {
