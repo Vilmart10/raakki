@@ -252,7 +252,7 @@ body.ygOpen .ygWin{display:block}
 <div id="unsaved" class="unsaved"><span id="unsavedText"></span><button id="btnUnsavedSave">Save…</button></div>
 
 <div class="grid">
-  <div class="tile t-tot" id="totCard"></div>
+  <div class="tile t-tot" id="totCard"><div class="c1"><div class="h">RÄÄKKI</div><div style="margin-top:10px;color:var(--dim)">Counting your RÄÄKKI rides…</div></div></div>
   <div class="tile t-power big"><div class="k">Power <span style="text-transform:none;letter-spacing:0">· target <span id="vTarget">–</span> W</span></div><div class="v"><span id="vPower">–</span><span class="u">W</span><span class="avg" id="aPower"></span></div></div>
   <div class="tile t-hr"><div class="k">Heart rate</div><div class="v"><span id="vHr">–</span><span class="u">bpm</span><span class="avg" id="aHr"></span></div></div>
   <div class="tile t-gear big gear"><div class="k">Gear <span id="gearBike" style="text-transform:none;letter-spacing:0"></span></div><div class="v"><span id="vGear">–</span><span class="u" id="vRatio"></span></div></div>
@@ -1992,7 +1992,7 @@ const ascOf = rows => { let a = 0; for (let i = 1; i < rows.length; i++) { const
 let TOT = null;
 const routeOf = name => name.replace(/^r[aä][aä]kki\s*[-–:]\s*/i, '').replace(/\s+(virtual( ride)?|with my r[aä][aä]kki app).*$/i, '').replace(/[.!].*$/, '').trim() || name;
 function totFromStrava() {
-  const L = Object.values(raakkiList()); if (!L.length) return null;
+  const L = Object.values(raakkiList()).filter(r => r && typeof r.d === 'string' && r.d.length >= 10).map(r => ({ ...r, name: String(r.name || ''), km: +r.km || 0, h: +r.h || 0, asc: +r.asc || 0 })); if (!L.length) return null;
   const y = String(new Date().getFullYear()), m = new Date().toISOString().slice(0, 7);
   const z = () => ({ n: 0, km: 0, h: 0, asc: 0 }), T = { all: z(), year: z(), month: z(), first: null, last: null, longest: null, byRoute: {}, src: 'Strava' };
   for (const r of L) { const one = { date: r.d, id: r.d, route: routeOf(r.name), dist: r.km * 1000 };
@@ -2008,7 +2008,7 @@ async function totCompute() {
   const rides = (await ridesAll()).filter(r => r.source === 'raakki' || !r.source), routes = new Map(loadRoutes().map(r => [r.name, r]));
   const y = String(new Date().getFullYear()), m = new Date().toISOString().slice(0, 7);
   const z = () => ({ n: 0, km: 0, h: 0, asc: 0 }), T = { all: z(), year: z(), month: z(), first: null, last: null, longest: null, byRoute: {} };
-  for (const r of rides) {
+  for (const r0 of rides) { const r = { ...r0, date: String(r0.date || r0.id || '') };
     const km = (r.dist || 0) / 1000, h = (r.time || 0) / 3600;
     let asc = r.asc;
     if (asc == null) { const rt = routes.get(r.route); asc = 0;          // older rides: ascent from the route profile over the distance ridden
@@ -2022,7 +2022,8 @@ async function totCompute() {
   }
   return T;
 }
-async function totRefresh() { try { TOT = await totCompute(); totRender(); if (typeof ygRender === 'function' && document.body.classList.contains('ygOpen')) ygRender(); } catch (e) { log('Totals: ' + errText(e)); } }
+async function totRefresh() { try { TOT = await totCompute(); totRender(); if (typeof ygRender === 'function' && document.body.classList.contains('ygOpen')) ygRender(); }
+  catch (e) { log('Totals: ' + errText(e) + (e && e.stack ? ' @ ' + String(e.stack).split('\n')[1] : '')); const el = $('totCard'); if (el) el.innerHTML = `<div class="c1"><div class="h">RÄÄKKI totals</div><div style="margin-top:10px;color:#ffb3ae">Could not compute: ${errText(e)}</div></div>`; } }
 function totRender() {
   const el = $('totCard'), T = TOT; if (!el) return;
   if (!T || !T.all.n) { el.innerHTML = `<div class="c1"><div class="h">RÄÄKKI</div><div style="margin-top:12px;color:var(--dim)">Your RÄÄKKI totals appear here after the first saved ride.</div></div>`; return; }
