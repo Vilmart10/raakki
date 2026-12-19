@@ -895,11 +895,7 @@ try { const old = JSON.parse(localStorage.getItem('polku_samples') || '[]');
     S.energy = old.reduce((e, r) => e + (+r.p || 0), 0); aggReset();
     log(`Restored ${old.length} rows from an interrupted ride (${(S.dist / 1000).toFixed(2)} km)`); setTimeout(updateRunUi, 0); }
   else localStorage.removeItem('polku_samples'); } catch {}
-document.addEventListener('keydown', e => {
-  // Arrow keys, +/- and PageUp/PageDown (Bluetooth page turners / remotes)
-  if (['ArrowUp', 'ArrowRight', '+', 'PageDown', 'k'].includes(e.key)) { shift(+1); e.preventDefault(); }
-  if (['ArrowDown', 'ArrowLeft', '-', 'PageUp', 'j'].includes(e.key)) { shift(-1); e.preventDefault(); }
-});
+// (no keyboard shortcuts: RÄÄKKI is used from the touch screen and the Zwift controllers)
 // ---------- Keep screen awake ----------
 // 1) Screen Wake Lock API if the browser has it, 2) fallback: tiny muted looping video (iOS keeps screen on while video plays)
 let wake = null, sleepVideo = null;
