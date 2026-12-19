@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>RÄÄKKI</title>
@@ -47,6 +48,15 @@
   /* normal view: power · heart rate · gear on top; grade two rows tall on the right */
   body:not(.tv) .grid { grid-template-columns:repeat(12,minmax(0,1fr)); }
   body:not(.tv) .t-power, body:not(.tv) .t-hr, body:not(.tv) .t-gear { grid-column:span 4; }
+  .t-tot { display:none; grid-column:1/-1; gap:0; padding:12px 18px; }
+  body.idle:not(.tv) .t-tot { display:flex; }
+  body.idle:not(.tv) .t-power, body.idle:not(.tv) .t-hr, body.idle:not(.tv) .t-gear { display:none; }
+  .t-tot .c1 { flex:1.55; padding-right:18px; min-width:0; } .t-tot .c2 { flex:1; border-left:1px solid var(--line); padding:0 18px; } .t-tot .c3 { flex:.95; min-width:0; border-left:1px solid var(--line); padding-left:18px; }
+  .t-tot .h { font-size:12px; letter-spacing:.08em; color:var(--dim); text-transform:uppercase; }
+  .t-tot .nums { display:flex; gap:26px; margin-top:8px; align-items:baseline; white-space:nowrap; }
+  .t-tot .nums b { font-size:clamp(28px,3.8vw,46px); font-weight:700; } .t-tot .nums span { color:var(--dim); font-size:17px; margin-left:4px; }
+  .t-tot table { margin-top:8px; border-collapse:collapse; width:100%; font-size:15px; color:var(--dim); } .t-tot td { padding:3px 0; } .t-tot td.n { text-align:right; color:var(--fg); padding-left:10px; white-space:nowrap; }
+  .t-tot .c3 .h { font-size:12px !important; } .t-tot .c3 div { font-size:15px; color:var(--dim); line-height:1.55; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .t-tot .c3 b { color:var(--fg); font-weight:600; }
   body:not(.tv) .t-cad, body:not(.tv) .t-spd, body:not(.tv) .t-time, body:not(.tv) .t-dist { grid-column:span 3; }
   body:not(.tv) .t-grade { grid-column:span 6; grid-row:span 2; display:flex; flex-direction:column; }
   body:not(.tv) .t-grade .gradeRow { flex:1; align-items:stretch; }
@@ -102,6 +112,7 @@
   .btn3dExit { position:absolute; top:22px; left:50%; transform:translateX(-50%); z-index:2; background:transparent; color:#fff; border:1.5px solid #ffffff88;
     border-radius:10px; font-size:17px; font-weight:600; padding:8px 18px; }
   .btn3dShot { left:calc(50% + 90px); padding:8px 14px; }
+  .ghostBadge.off { font-size:20px !important; opacity:.6; background:#16181c !important; color:#aab !important; border-color:#3a3d44 !important; }
   .ghostBadge { position:absolute; top:8px; right:12px; z-index:4; padding:4px 10px; border-radius:8px; font-weight:700; font-size:30px;
     background:#0b2b33; color:#7fe3f2; border:1px solid #2bb3c9; }
   .ghostBadge { cursor:pointer; }
@@ -198,6 +209,31 @@ body.ygOpen .ygWin{display:block}
 </style>
 </head>
 <body>
+<div id="lockScr" style="display:none;position:fixed;inset:0;z-index:999;background:#0d0f12;color:#eceae6;align-items:center;justify-content:center;flex-direction:column;gap:18px;font-family:-apple-system,'Helvetica Neue',Arial,sans-serif">
+  <div style="font-size:44px;font-weight:800;letter-spacing:.02em">RÄÄKKI</div>
+  <form id="lockForm" style="display:flex;gap:10px" autocomplete="off"><input id="lockIn" type="password" placeholder="Code" autocapitalize="none" autocorrect="off" spellcheck="false"
+    style="font-size:20px;padding:10px 14px;border-radius:10px;border:1px solid #3a3f47;background:#181b20;color:#eceae6;width:220px"><button style="font-size:18px;padding:10px 18px;border-radius:10px">Open</button></form>
+  <div id="lockMsg" style="color:#8a929c;font-size:15px;min-height:20px"></div>
+</div>
+<script>
+// Unlock code: the page opens only on a device where the code has been entered once. Only a salted SHA-256 of the code is here.
+(function () {
+  const SALT = 'd587ea597f430832', HASH = '3c5e10f784d6ba57b111c74bb2de6040e07014d6f2361a91deb627ebc2eb70e2', KEY = 'raakki_unlock';
+  let ok = false; try { ok = localStorage.getItem(KEY) === HASH; } catch {}
+  if (ok) return;
+  const scr = document.getElementById('lockScr'); scr.style.display = 'flex'; let tries = 0, until = 0;
+  const sha = async t => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)))].map(b => b.toString(16).padStart(2, '0')).join('');
+  document.getElementById('lockForm').onsubmit = async e => {
+    e.preventDefault(); const msg = document.getElementById('lockMsg'), inp = document.getElementById('lockIn');
+    if (Date.now() < until) { msg.textContent = 'Wait a moment'; return; }
+    let h = ''; try { h = await sha(SALT + inp.value.trim().toLowerCase()); } catch { msg.textContent = 'This browser cannot check the code'; return; }
+    if (h === HASH) { try { localStorage.setItem(KEY, HASH); } catch {} scr.remove(); return; }
+    inp.value = ''; tries++; msg.textContent = ' ';
+    if (tries % 5 === 0) { until = Date.now() + 30000; msg.textContent = 'Wait 30 s'; }
+  };
+  setTimeout(() => document.getElementById('lockIn').focus(), 100);
+})();
+</script>
 <header>
   <h1>RÄÄKKI <span id="ver" style="color:var(--dim);font-weight:400;font-size:13px"></span></h1>
   <button id="btnTrainer"><span class="dot" id="dotTrainer"></span>Trainer</button>
@@ -216,6 +252,7 @@ body.ygOpen .ygWin{display:block}
 <div id="unsaved" class="unsaved"><span id="unsavedText"></span><button id="btnUnsavedSave">Save…</button></div>
 
 <div class="grid">
+  <div class="tile t-tot" id="totCard"></div>
   <div class="tile t-power big"><div class="k">Power <span style="text-transform:none;letter-spacing:0">· target <span id="vTarget">–</span> W</span></div><div class="v"><span id="vPower">–</span><span class="u">W</span><span class="avg" id="aPower"></span></div></div>
   <div class="tile t-hr"><div class="k">Heart rate</div><div class="v"><span id="vHr">–</span><span class="u">bpm</span><span class="avg" id="aHr"></span></div></div>
   <div class="tile t-gear big gear"><div class="k">Gear <span id="gearBike" style="text-transform:none;letter-spacing:0"></span></div><div class="v"><span id="vGear">–</span><span class="u" id="vRatio"></span></div></div>
@@ -231,7 +268,6 @@ body.ygOpen .ygWin{display:block}
   <label><input type="checkbox" id="chkLoop"> Loop route</label>
   <button id="btnAddFit">Import files</button>
   <button id="btnRenRoute">Rename route</button>
-  <button id="btnAltFix">Elevation</button>
   <button id="btnDelRoute">Delete route</button>
   <input type="file" id="inFit" multiple style="display:none">
   <span id="routeInfo"></span>
@@ -258,6 +294,7 @@ body.ygOpen .ygWin{display:block}
 <div class="menuHead"><b>Menu</b><button id="btnMenuClose">✕ Close</button></div>
 <h3>Ride</h3>
 <div class="settings">
+  <label>Route elevation <button id="btnAltFix">Correct or restore…</button></label>
   <label>Mode
     <select id="selMode">
       <option value="vsim">Virtual gears (sim)</option>
@@ -294,6 +331,7 @@ body.ygOpen .ygWin{display:block}
   <span id="libInfo"></span><span id="outInfo"></span>
   <span style="color:var(--dim);font-size:13px">Import with "Import files".</span>
   <button id="btnHistExport">Full backup</button><span id="backupInfo"></span>
+  <button id="btnLockDev">Lock this device</button>
 </div>
 <h3 id="saveSection">Save</h3>
 <div class="settings">
@@ -324,7 +362,7 @@ body.ygOpen .ygWin{display:block}
 
 <script>
 'use strict';
-const VERSION = 'v0.53';
+const VERSION = 'v0.54';
 document.getElementById('ver').textContent = VERSION;
 document.title = 'RÄÄKKI ' + VERSION;
 // ---------- UUIDs (Bluetooth SIG) ----------
@@ -541,13 +579,17 @@ function vsimParams() {
   // deliver the rest of the air-drag force through grade at the current wheel speed.
   const cwWanted = S.k * q ** 3 * B, cw = Math.min(CW_CAP, cwWanted);
   const vReal = Math.max(3, S.cadEma / 60 * realRatio() * TRAINER_WHEEL);
-  const extraF = (cwWanted - cw) * vReal * vReal;
-  const gradeT = Math.max(-15, Math.min(20, ((q * A + extraF) / (M_T * P.g) - P.crr) * 100));
+  const extraF = Math.min((cwWanted - cw) * vReal * vReal, 0.04 * M_T * P.g);    // air drag beyond the Cw cap: at most 4 % of extra grade
+  let gradeT = Math.max(-15, Math.min(20, ((q * A + extraF) / (M_T * P.g) - P.crr) * 100));
+  // smooth the sent grade: at most 3 %/s change, so a burst of cadence or lever presses does not spike the resistance
+  const now = performance.now(), dt = Math.min(1, (now - (vsimParams.at || now)) / 1000); vsimParams.at = now;
+  if (vsimParams.last != null && dt > 0) gradeT = Math.max(vsimParams.last - 3 * dt, Math.min(vsimParams.last + 3 * dt, gradeT));
+  if (dt > 0 || vsimParams.last == null) vsimParams.last = gradeT;
   return { gradeT: Math.round(gradeT * 100) / 100, cw: Math.round(cw * 100) / 100, q, A, B };
 }
 // Calibration: k scales the air-drag term sent to the trainer. It adapts where air drag dominates the
-// model power (grade -2 … +2 %, air share at least 50 %), slowly, and at most ±0.15 within one ride.
-const K_RIDE_MAX = 0.15;
+// model power (grade -2 … +2 %, air share at least 50 %), slowly, and at most ±0.3 within one ride.
+const K_RIDE_MAX = 0.3;
 function adaptK() {
   const now = performance.now();
   if (Math.abs(S.cad - S.cadEma) > 4) S.steadySince = now;          // cadence not steady
@@ -653,7 +695,7 @@ function tick() {
   }
   pushTarget();
   soundCheck(); footCheck();
-  if (S.mode === 'vsim' && S.running && Math.floor(S.elapsed) % 30 === 0 && Math.floor(S.elapsed) !== Math.floor(S.elapsed - DT)) {
+  if (S.mode === 'vsim' && S.running && S.elapsed > 1 && Math.floor(S.elapsed) % 30 === 0 && Math.floor(S.elapsed) !== Math.floor(S.elapsed - DT)) {
     const p = vsimParams(); log(`k=${S.k.toFixed(2)} grade=${p.gradeT}% Cw=${p.cw}`);
   }
   render();
@@ -681,6 +723,7 @@ const avgHr = () => S.agg.hn ? Math.round(S.agg.hr / S.agg.hn) : null;
 const fmtTime = s => { s = Math.floor(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
   return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
 function render() {
+  { const idle = !S.running && !(S.cad > 0) && !(S.power > 0); if (idle !== S.idleShown) { S.idleShown = idle; document.body.classList.toggle('idle', idle); } }
   $('vPower').textContent = Math.round(S.power);
   $('vCad').textContent = Math.round(S.cad);
   $('vSpeed').textContent = (S.speed * 3.6).toFixed(1);
@@ -837,7 +880,7 @@ $('btnCopy').onclick = async () => {
 };
 $('btnClear').onclick = () => {
   if (!confirm('Clear the recorded ride?')) return;
-  S.samples = []; S.elapsed = 0; S.dist = 0; S.energy = 0; S.running = false; aggReset();
+  S.samples = []; S.elapsed = 0; S.dist = 0; S.energy = 0; S.running = false; aggReset(); S.record = undefined; S.recordShown = false;
   S.savedCount = 0; updateRunUi();
   try { localStorage.removeItem('polku_samples'); } catch {}
   render();
@@ -1016,7 +1059,7 @@ function selectRoute(name) {
   if (!S.route) { S.grade = +$('inGrade').value; }
   if (S.route && S.route.bike) setBike(S.route.bike, true);
   updateRouteGrade(); pushTarget(true); render();
-  loadRoutePhotos(); pickGhost();
+  loadRoutePhotos(); pickGhost({ route: true });
 }
 $('selRoute').onchange = e => selectRoute(e.target.value);
 $('cvMap').onclick = () => { V3.mode = V3.mode === 'zoom' ? 'map' : 'zoom'; v3Ui(); };
@@ -1174,11 +1217,11 @@ function updateRouteGrade() {
   if (!S.route) return;
   const lap = Math.floor(S.dist / S.route.len) + 1;
   if (S.loop && lap !== S.lap) { if (S.lap && lap > S.lap) { setStatus(`Lap ${lap} starts`); sfx('gong');
-    if (lap === 2 && S.samples.length > 60) setTimeout(() => showFinishCard(), 1500); } S.lap = lap; }
+    if (lap === 2 && S.samples.length > 60) setTimeout(() => recordNotice().then(showFinishCard), 1500); else if (lap > 2) lapNotice(lap - 1); } S.lap = lap; }
   const done = !S.loop && S.dist >= S.route.len;
   const g = done ? 0 : Math.round(interp(S.route.grade, routeIndex()) * 10) / 10;
   if (g !== S.grade) { S.grade = g; S.gradeChangedAt = performance.now(); }
-  if (done && !S.routeDone) { S.routeDone = true; setStatus('Route completed! 🎉'); if (S.samples.length > 60) setTimeout(showFinishCard, 1500); }
+  if (done && !S.routeDone) { S.routeDone = true; setStatus('Route completed! 🎉'); if (S.samples.length > 60) setTimeout(() => recordNotice().then(showFinishCard), 1500); }
   if (!done) S.routeDone = false;
   checkPhotos();
 }
@@ -1948,6 +1991,43 @@ function rideTrack(samples, len) {
   }
   return t;
 }
+const ascOf = rows => { let a = 0; for (let i = 1; i < rows.length; i++) { const d = +rows[i].alt - +rows[i - 1].alt; if (d > 0) a += d; } return a; };
+// ---------- RÄÄKKI totals: all rides in the ride history ----------
+let TOT = null;
+async function totCompute() {
+  const rides = (await ridesAll()).filter(r => r.source === 'raakki' || !r.source), routes = new Map(loadRoutes().map(r => [r.name, r]));
+  const y = String(new Date().getFullYear()), m = new Date().toISOString().slice(0, 7);
+  const z = () => ({ n: 0, km: 0, h: 0, asc: 0 }), T = { all: z(), year: z(), month: z(), first: null, last: null, longest: null, byRoute: {} };
+  for (const r of rides) {
+    const km = (r.dist || 0) / 1000, h = (r.time || 0) / 3600;
+    let asc = r.asc;
+    if (asc == null) { const rt = routes.get(r.route); asc = 0;          // older rides: ascent from the route profile over the distance ridden
+      if (rt && rt.asc != null) { const laps = Math.floor((r.dist || 0) / rt.len), rest = (r.dist || 0) - laps * rt.len; asc = laps * rt.asc;
+        for (let i = 1; i < rt.alt.length && i * rt.step <= rest; i++) asc += Math.max(0, rt.alt[i] - rt.alt[i - 1]); } }
+    for (const [k, ok] of [['all', true], ['year', r.date.startsWith(y)], ['month', r.date.startsWith(m)]]) if (ok) { const e = T[k]; e.n++; e.km += km; e.h += h; e.asc += asc; }
+    if (!T.first || r.date < T.first.date) T.first = r;
+    if (!T.last || r.id > T.last.id) T.last = r;
+    if (!T.longest || km > T.longest.dist / 1000) T.longest = r;
+    T.byRoute[r.route] = (T.byRoute[r.route] || 0) + 1;
+  }
+  return T;
+}
+async function totRefresh() { try { TOT = await totCompute(); totRender(); if (typeof ygRender === 'function' && document.body.classList.contains('ygOpen')) ygRender(); } catch (e) { log('Totals: ' + errText(e)); } }
+function totRender() {
+  const el = $('totCard'), T = TOT; if (!el) return;
+  if (!T || !T.all.n) { el.innerHTML = `<div class="c1"><div class="h">RÄÄKKI</div><div style="margin-top:12px;color:var(--dim)">Your RÄÄKKI totals appear here after the first saved ride.</div></div>`; return; }
+  const km = v => Math.round(v).toLocaleString('fi-FI'), hm = h => `<b>${Math.floor(h)}</b><span>h</span> <b style="font-size:clamp(20px,2.6vw,30px)">${Math.round(h % 1 * 60)}</b><span>min</span>`;
+  const hh = h => `${Math.round(h)} h`, d = s => { const t = new Date(s); return `${t.getDate()}.${t.getMonth() + 1}.`; };
+  const top = Object.entries(T.byRoute).sort((a, b) => b[1] - a[1])[0];
+  const mon = new Date().toLocaleDateString('en-GB', { month: 'long' });
+  el.innerHTML = `<div class="c1"><div class="h">RÄÄKKI · all rides since ${d(T.first.date)}${new Date(T.first.date).getFullYear()}</div>
+   <div class="nums"><div><b>${km(T.all.km)}</b><span>km</span></div><div>${hm(T.all.h)}</div><div><b>${km(T.all.asc)}</b><span>m ↑</span></div><div><b>${T.all.n}</b><span>rides</span></div></div></div>
+   <div class="c2"><div class="h">This year · this month</div><table>
+    <tr><td>${new Date().getFullYear()}</td><td class="n">${km(T.year.km)} km</td><td class="n">${hh(T.year.h)}</td><td class="n">${km(T.year.asc)} m</td></tr>
+    <tr><td>${mon[0].toUpperCase() + mon.slice(1)}</td><td class="n">${km(T.month.km)} km</td><td class="n">${hh(T.month.h)}</td><td class="n">${km(T.month.asc)} m</td></tr></table></div>
+   <div class="c3"><div class="h">Records</div><div style="margin-top:6px">Longest <b>${(T.longest.dist / 1000).toFixed(1)} km</b> · ${T.longest.route}</div>
+    <div>Most ridden <b>${top[0]}</b> · ${top[1]}×</div><div>Last <b>${d(T.last.date)}</b> · ${T.last.route}</div></div>`;
+}
 const avgOf = (rows, k) => { const v = rows.map(r => +r[k]).filter(x => x > 0); return v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length) : null; };
 async function saveRideToHistory(via) {
   if (!S.route || S.samples.length < 60) return;
@@ -1956,9 +2036,9 @@ async function saveRideToHistory(via) {
   const t = rideTrack(S.samples, S.route.len);
   const rec = { id: first.t, route: S.route.name, date: first.t.slice(0, 10), source: 'raakki', via,
     bike: S.bike, rider: S.rider, mass: S.mass, dist: +(last.dm ?? last.d), time: +last.el,
-    avgP: Math.round(S.samples.reduce((a, s) => a + (+s.p || 0), 0) / S.samples.length), avgHr: avgOf(S.samples, 'hr'),
+    avgP: Math.round(S.samples.reduce((a, s) => a + (+s.p || 0), 0) / S.samples.length), avgHr: avgOf(S.samples, 'hr'), asc: Math.round(ascOf(S.samples)),
     complete: t.length - 1 >= Math.floor(S.route.len / GHOST_STEP) * 0.98, t };
-  try { await ridePut(rec); log(`Ride saved to history (${rec.complete ? 'full route' : 'partial'})`); pickGhost(); }
+  try { await ridePut(rec); log(`Ride saved to history (${rec.complete ? 'full route' : 'partial'})`); pickGhost(); totRefresh(); }
   catch (e) { log('History: ' + errText(e)); }
 }
 
@@ -1987,11 +2067,75 @@ async function rideRank() {
       : `faster than ${f} of ${zw.length} Zwift rides`); }
   return { myT, full, dist, first: !rr.length, parts };
 }
+// a new RÄÄKKI best for the whole route: faster than every earlier finished RÄÄKKI ride here (Zwift and outdoor records aside)
+async function rideRecord() {
+  if (!S.route || S.samples.length < 60) return null;
+  const myId = S.samples[0].t; if (S.record !== undefined && S.recordFor === myId) return S.record;
+  const me = rideTrack(S.samples, S.route.len), k = me.length - 1; S.recordFor = myId;
+  if (k < Math.floor(S.route.len / GHOST_STEP) * 0.98) return (S.record = undefined, null);   // not the whole route yet
+  const prev = (await ridesAll()).filter(r => r.route === S.route.name && r.complete && r.id !== myId && r.id < myId);
+  if (!prev.length) return (S.record = null);
+  const best = prev.reduce((a, b) => ghostTotal(b) < ghostTotal(a) ? b : a), bt = best.t[Math.min(k, best.t.length - 1)];
+  return (S.record = me[k] < bt ? { by: bt - me[k], prevT: bt, prevDate: best.date, t: me[k] } : null);
+}
+async function recordNotice() {
+  const id = S.samples[0]?.t; if (S.recordShown === id) return; S.recordShown = id;
+  const r = await rideRecord().catch(() => null); if (!r) return;
+  sfx('record'); toast(`🏆 New RÄÄKKI best – ${fmtGap(r.by)} faster`);
+  log(`New RÄÄKKI best on ${S.route.name}: ${fmtTime(r.t)} (was ${fmtTime(r.prevT)}, ${fmtDay(r.prevDate)})`);
+}
+// everything the finish card compares: today against the RÄÄKKI best, the last ride, the outdoor and Zwift bests (first lap / whole route)
+async function finishData() {
+  const L = S.route.len, me = rideTrack(S.samples, L), k = me.length - 1, myId = S.samples[0].t, n = Math.floor(L / GHOST_STEP) * 0.98;
+  const lap1 = S.samples.filter(r => rowD(r) <= L), today = { label: 'Today', col: '#f0b33c', t: me[k], p: avgOf(lap1, 'p'), hr: avgOf(lap1, 'hr') };
+  const rides = (await ridesAll()).filter(r => r.route === S.route.name && r.id !== myId && r.id < myId);
+  const at = r => r.t[Math.min(k, r.t.length - 1)], tot = r => r.t[r.t.length - 1];
+  const best = rides.filter(r => r.complete).reduce((a, b) => !a || tot(b) < tot(a) ? b : a, null);
+  const last = rides.slice().sort((a, b) => a.id < b.id ? 1 : -1)[0];
+  const gs = await ghostsFor(S.route).catch(() => []), full = gs.filter(g => g.t.length - 1 >= n);
+  const pickBest = f => full.filter(g => f(g.source)).reduce((a, b) => !a || tot(b) < tot(a) ? b : a, null);
+  const out = pickBest(x => x !== 'raakki' && x !== 'zwift'), zw = pickBest(x => x === 'zwift');
+  const rows = [today];
+  if (best) rows.push({ label: 'RÄÄKKI best', col: '#2bb3c9', date: best.date, t: at(best), p: best.avgP, hr: best.avgHr });
+  if (last && last !== best) rows.push({ label: 'Last ride', col: '#8a929c', date: last.date, t: at(last), p: last.avgP, hr: last.avgHr });
+  if (out) rows.push({ label: 'Outdoor best', col: '#5cc28a', date: out.date, t: at(out), p: out.avgP ?? null, hr: out.avgHr ?? out.hr ?? null });
+  if (zw) rows.push({ label: 'Zwift best', col: '#9b8cff', date: zw.date, t: at(zw), p: zw.avgP ?? null, hr: zw.avgHr ?? zw.hr ?? null });
+  const bestT = best ? { t: at(best), date: best.date } : null;
+  const gap = best ? me.slice(0, Math.min(me.length, best.t.length)).map((v, i) => v - best.t[i]) : null;
+  // time won or lost by terrain, against the RÄÄKKI best
+  let terrain = '';
+  if (gap) { const acc = { up: 0, flat: 0, down: 0 };
+    for (let i = 1; i < gap.length; i++) { const d0 = (i - 1) * GHOST_STEP, gi = Math.min(S.route.grade.length - 1, Math.round((d0 + GHOST_STEP / 2) / S.route.step)), g = S.route.grade[gi];
+      acc[g > 2 ? 'up' : g < -2 ? 'down' : 'flat'] += gap[i] - gap[i - 1]; }
+    const f = v => (v < 0 ? '−' : '+') + fmtGap(v); terrain = `climbs ${f(acc.up)} · flats ${f(acc.flat)} · descents ${f(acc.down)}`; }
+  // 5 km splits
+  const per = 5000 / GHOST_STEP, splits = [];
+  for (let i0 = 0; i0 < k; i0 += per) { const i1 = Math.min(k, i0 + per); if (i1 - i0 < per / 5) break;
+    const seg = lap1.filter(r => rowD(r) >= i0 * GHOST_STEP && rowD(r) < i1 * GHOST_STEP);
+    splits.push({ name: `${i0 * GHOST_STEP / 1000}–${+(i1 * GHOST_STEP / 1000).toFixed(1)}`, t: me[i1] - me[i0], bt: best && i1 < best.t.length ? best.t[i1] - best.t[i0] : null, p: avgOf(seg, 'p') }); }
+  // pacing and normalised power over the first lap
+  const act = lap1.filter(r => +r.p > 0 || +r.c > 0); let pace = null;
+  if (act.length >= 20 * 60) { const h = act.length >> 1, pa = avgOf(act.slice(0, h), 'p'), pb = avgOf(act.slice(h), 'p'), ha = avgOf(act.slice(0, h), 'hr'), hb = avgOf(act.slice(h), 'hr');
+    if (pa && pb) pace = { pa, pb, drift: ha && hb ? ((pa / ha) / (pb / hb) - 1) * 100 : null }; }
+  let np = null; { const P = lap1.map(r => +r.p || 0); if (P.length > 60) { let sum = 0, q = 0, c = 0; for (let i = 0; i < P.length; i++) { sum += P[i]; if (i >= 30) sum -= P[i - 30]; if (i >= 29) { q += (sum / 30) ** 4; c++; } } np = Math.round((q / c) ** .25); } }
+  return { today, rows, best: bestT, gap, terrain, splits, pace, np, record: await rideRecord().catch(() => null) };
+}
+// a lap finished (lap 2 onwards on loop rides): a short note – lap time, against the best lap and the RÄÄKKI best, lap power and heart rate
+function lapNotice(n) {
+  const t = lapStart(n + 1) - lapStart(n); if (!(t > 0)) return;
+  let best = null; for (let i = 1; i < n; i++) { const v = lapStart(i + 1) - lapStart(i); if (best == null || v < best) best = v; }
+  const a = lapStart(n), b = lapStart(n + 1), rows = S.samples.filter(r => +r.el >= a && +r.el < b), p = avgOf(rows, 'p'), hr = avgOf(rows, 'hr');
+  const d = v => (v < 0 ? '−' : '+') + fmtGap(v);
+  const msg = `Lap ${n}: ${fmtTime(t)}${best != null ? ` · ${d(t - best)} vs best lap` : ''}${p ? ` · ${p} W` : ''}${hr ? ` · HR ${hr}` : ''}`;
+  toast(msg); log(msg);
+}
 async function rideAnalysis() {
   const r = await rideRank(); if (!r) return '';
   const tail = r.parts.length ? ` – ${r.parts.join(' and ')}.` : '.';
   const lines = [r.first ? `First RÄÄKKI ride on ${S.route.name}: ${r.dist} in ${fmtTime(r.myT)}${tail}`
                          : `${S.route.name}, ${r.dist} in ${fmtTime(r.myT)}${tail}`];
+  const rec = await rideRecord().catch(() => null);
+  if (rec) lines.unshift(`🏆 New RÄÄKKI best – ${fmtGap(rec.by)} faster than ${fmtDay(rec.prevDate)} (${fmtTime(rec.prevT)})`);
   for (const f of [anaBest, anaLast, anaPacing, anaLaps]) { try { const l = await f(); if (l) lines.push(l); } catch (e) { log('Analysis: ' + errText(e)); } }
   return lines.join('\n');
 }
@@ -2044,18 +2188,21 @@ async function bestGhost(mode, src) {          // the record for this route: mod
   if (mode === '30d') { const lim = Date.now() - 30 * 864e5; cands = cands.filter(r => Date.parse(r.date) >= lim); }
   return cands.length ? cands.reduce((a, b) => ghostTotal(b) < ghostTotal(a) ? b : a) : null;
 }
-async function pickGhost() {
+async function pickGhost(opts = {}) {
   S.ghost = null; $('ghostInfo').textContent = '';
   try { delete SND.near.ghost; } catch {}          // another ghost is not a pass: no bell, "Yeah!" or "Oh no" for the switch
-  const mode = $('selGhost').value, src = $('selGhostSrc').value;
+  // a newly chosen route starts with the RÄÄKKI best as the ghost (unless ghosts are off); without one, the best of all rides
+  if (opts.route && $('selGhost').value !== 'off') { $('selGhost').value = 'best'; $('selGhostSrc').value = 'raakki'; }
+  let mode = $('selGhost').value, src = $('selGhostSrc').value;
   try { localStorage.setItem('polku_ghost', JSON.stringify({ mode, src })); } catch {}
   if (!S.route || mode === 'off') { renderGhostBadge(); return; }
   if (S.route.test) { const t = []; for (let i = 0; i <= S.route.len / GHOST_STEP + 2; i++) t.push(i * GHOST_STEP / 8);
     S.ghost = { test: true, source: 'test', date: new Date().toISOString(), t }; $('ghostInfo').textContent = 'Sound test: scripted ghost'; renderGhostBadge(); return; }
   S.ghost = await bestGhost(mode, src);
+  if (!S.ghost && opts.route && src === 'raakki') { $('selGhostSrc').value = src = 'all'; S.ghost = await bestGhost(mode, src); }
   if (!S.ghost) { $('ghostInfo').textContent = 'No suitable rides for this route'; renderGhostBadge(); return; }
   const g = S.ghost, total = ghostTotal;
-  $('ghostInfo').textContent = `${g.source === 'raakki' ? 'RÄÄKKI' : 'outdoor'} ${new Date(g.date).toLocaleDateString('en-GB')}` +
+  $('ghostInfo').textContent = `${g.source === 'raakki' ? 'RÄÄKKI' : g.source === 'zwift' ? 'Zwift' : 'outdoor'} ${new Date(g.date).toLocaleDateString('en-GB')}` +
     `${g.bike ? ' · ' + (BIKES[g.bike]?.short || g.bike) : ''} · ${fmtTime(total(g))}`;
   lastDraw = 0; renderGhostBadge();
 }
@@ -2117,6 +2264,7 @@ function renderGhostBadge() {
   const el = $('ghostBadge'), lb = $('lapBadge'), pg = S.elapsed > 1 ? prevGap() : null;
   if (pg == null) lb.style.display = 'none';
   else { const a = Math.abs(Math.round(pg)); lb.style.display = ''; lb.textContent = `vs ${lapTag()}: ${Math.floor(a / 60)}:${String(a % 60).padStart(2, '0')} ${pg > 0 ? 'behind' : 'ahead'}`; }
+  if (S.route && !S.route.test && $('selGhost').value === 'off') { el.style.display = ''; el.innerHTML = `<span style="font-size:18px;font-weight:600;opacity:.75">Ghost off · tap</span>`; el.className = 'ghostBadge off'; return; }
   if (!S.ghost || !S.route) { el.style.display = 'none'; return; }
   el.style.display = '';
   if (!ghostActive() || S.elapsed < 1) { el.innerHTML = ghostHtml('', ` (${ghostTag()}) ` + (!S.loop && S.dist >= S.route.len ? 'finished' : 'ready')); el.className = 'ghostBadge'; return; }
@@ -2137,15 +2285,16 @@ async function importGhostPack(pack) {
 $('selGhost').onchange = pickGhost; $('selGhostSrc').onchange = pickGhost;
 // a tap on the ghost text steps through the route's records: 30d best and all time best, RÄÄKKI rides and with outdoor rides
 async function cycleGhost() {
-  if (!S.route || S.route.test || $('selGhost').value === 'off') return;
+  if (!S.route || S.route.test) return;
   const combos = [['30d', 'raakki'], ['best', 'raakki'], ['30d', 'all'], ['best', 'all']], seen = new Set(), list = [];
   for (const [m, src] of combos) { const g = await bestGhost(m, src); if (!g) continue;
     const id = g.date + '|' + g.source; if (seen.has(id)) continue; seen.add(id); list.push({ m, src, id }); }
-  const cur = S.ghost ? S.ghost.date + '|' + S.ghost.source : '';
-  if (list.length < 2) { setStatus('No other record for this route'); return; }
+  list.push({ m: 'off', src: $('selGhostSrc').value, id: 'off' });       // last stop: no ghost
+  const cur = $('selGhost').value === 'off' ? 'off' : S.ghost ? S.ghost.date + '|' + S.ghost.source : '';
+  if (list.length < 2) { setStatus('No records for this route yet'); return; }
   const i = list.findIndex(x => x.id === cur), nx = list[(i + 1) % list.length];
   $('selGhost').value = nx.m; $('selGhostSrc').value = nx.src; await pickGhost();
-  setStatus(`Ghost: ${ghostTag()}`);
+  toast(nx.m === 'off' ? 'Ghost off' : `Ghost: ${ghostTag()}`);
 }
 $('ghostBadge').onclick = cycleGhost;
 try { const g = JSON.parse(localStorage.getItem('polku_ghost') || 'null'); if (g) { $('selGhost').value = g.mode; $('selGhostSrc').value = g.src; } } catch {}
@@ -2155,12 +2304,13 @@ try { const g = JSON.parse(localStorage.getItem('polku_ghost') || 'null'); if (g
 // RÄÄKKI/Varmuuskopiot folder. Libraries (photos, outdoor rides) are left out: their files are kept as such.
 // Strava login is never included.
 const BACKUP_KEYS = ['polku_k', 'polku_bike', 'polku_rider', 'polku_tv', 'polku_loop', 'polku_ghost', 'polku_clickway'];
+$('btnLockDev').onclick = () => { if (!confirm('Lock RÄÄKKI on this device? The code is asked again on the next start.')) return; try { localStorage.removeItem('raakki_unlock'); } catch {} location.reload(); };
 $('btnHistExport').onclick = async () => {
   const all = st => st.getAll();
   const settings = {}; for (const k of BACKUP_KEYS) { try { const v = localStorage.getItem(k); if (v !== null) settings[k] = v; } catch {} }
   for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (/^polku_bike_/.test(k)) settings[k] = localStorage.getItem(k); }
   const pack = { format: 'raakki-varmuuskopio', version: 1, app: VERSION, exported: new Date().toISOString(),
-    athlete: SV.get('athlete') || '', routes: loadRoutes(), routePhotos: await dbStore('routes', 'readonly', all).catch(() => []),
+    athlete: SV.get('athlete') || '', routes: loadRoutes(), routePhotos: (await dbStore('routes', 'readonly', all).catch(() => [])).filter(r => r.id !== ' pics'),
     rides: await ridesAll(), ghosts: await dbStore('ghosts', 'readonly', all).catch(() => []), settings };
   const who = (pack.athlete.split(' ')[0] || 'raakki').replace(/[^\wÄÖÅäöå-]/g, '');
   const name = `raakki_backup_${who}_${new Date().toISOString().slice(0, 10)}.json`;
@@ -2219,6 +2369,9 @@ const CHANGES = {
     'Every ride starts on the Endurace', 'Calibration is stored during the ride',
     'The 3D view shows the rest of the route nearby in grey: junctions and roads ridden later or earlier',
     'The Zwift Click connects from the Play button too'],
+  'v0.54': ['RÄÄKKI totals on the start screen: kilometres, hours, climbing, this year and month', 'New RÄÄKKI best gets its own fanfare and a line in the Strava description',
+    'A route starts with your RÄÄKKI best as the ghost; tapping the ghost now also offers No ghost', 'Finish card compares with your best, last, outdoor and Zwift rides, with 5 km splits and pacing',
+    'Lap notes on loop rides', 'Kept pictures are stored in RÄÄKKI until you save them', 'Smoother resistance in the top gear', 'Route elevation moved to the menu'],
   'v0.52': ['Zwift routes with your old Zwift rides as ghosts (import the RÄÄKKI Zwift files)', 'Gear shift sound', 'A call when a descent is about to end – time to pedal',
     'Stopping: the rider puts a foot down with the unclip sound, and clips back in when setting off'],
   'v0.51': ['Zwift Play controllers: shifting with the side buttons or the levers, buttons for view, full screen, picture, ghost record, hills and photos', 'Pictures taken with Play A are kept and saved together with one tap on 📷', 'Shutter sound for every new picture', 'Full-size photo: 🗑 Remove from RÄÄKKI', 'Bigger full screen button on the map'],
@@ -2464,6 +2617,7 @@ function ygRender() {
     const at = new Date(c.at);
     $('ygBody').innerHTML = block('Hours · moving time', c.h, goalH, 'h', v => Math.round(v) + ' h', '', false) + block('Distance', c.km, goal, 'km', fiKm, ' km', true) +
       `<div class="yg" style="padding:10px 20px 14px"><table><tr><th></th>${['activities', 'hours', 'km'].map(t => `<th>${t}${P ? ` <span class="p">(${P.year})</span>` : ''}</th>`).join('')}</tr>${rows}</table>
+      ${TOT && TOT.all.n ? `<div class="foot" style="justify-content:flex-start;gap:18px"><b style="color:var(--fg)">RÄÄKKI all time</b><span>${Math.round(TOT.all.km).toLocaleString('fi-FI')} km · ${Math.round(TOT.all.h)} h · ${Math.round(TOT.all.asc).toLocaleString('fi-FI')} m ↑ · ${TOT.all.n} rides</span></div>` : ''}
       ${foot(`From Strava · moving time · updated ${at.getDate()}.${at.getMonth() + 1}. ${at.getHours()}:${String(at.getMinutes()).padStart(2, '0')} · ${c.n} activities${P ? ` (${P.year}: ${P.n})` : ''}`)}</div>`;
     $('ygTxtH').innerHTML = `${Math.round(c.h)} <small>/ ${Math.round(goalH)} h</small>`; $('ygBarH').style.width = Math.min(100, c.h / goalH * 100).toFixed(1) + '%';
     $('ygTxt').innerHTML = `${fiKm(c.km)} <small>/ ${fiKm(goal)} km</small>`; $('ygBar').style.width = Math.min(100, c.km / goal * 100).toFixed(1) + '%';
@@ -2481,6 +2635,7 @@ $('ygChip').onclick = () => ygShow(true);
 $('ygClose').onclick = () => ygShow(false);
 $('ygWin').onclick = e => { if (e.target.id === 'ygWin') ygShow(false); };
 ygRender();
+totRefresh(); picsRestore();
 setTimeout(() => { if (ygStale() && !S.running) ygRefresh(false); }, 6000);
 setTimeout(() => { const at = SV.get('lastSyncAt') || 0; if (Date.now() - at > 12 * 3600e3) stravaSync(false); }, 4000);
 
@@ -2583,17 +2738,64 @@ async function rideSnapshot() {                // the finish card
   const bg = () => { x.fillStyle = C.bg; x.fillRect(0, 0, W, H); };
   const k = ctx.kind;
   if (k === 'finish') {
-    const rk = await rideRank().catch(() => null);
-    bg(); const gr = x.createLinearGradient(0, 0, W, H); gr.addColorStop(0, '#1a1508'); gr.addColorStop(1, C.bg); x.fillStyle = gr; x.fillRect(0, 0, W, H);
-    header('Finished'); x.textBaseline = 'alphabetic';
-    x.fillStyle = C.acc; x.font = `800 84px ${F}`; x.fillText(`${R.name} · ${(R.len / 1000).toFixed(1)} km`, 60, 210);
-    x.fillStyle = C.txt; x.font = `800 230px ${F}`; x.fillText(fmtTime(rk ? rk.myT : S.elapsed), 50, 440);
-    const line = rk ? (rk.first ? ['First RÄÄKKI ride on this route'].concat(rk.parts) : rk.parts) : [];
-    if (line.length) { x.font = `600 36px ${F}`; x.fillText(line.map((p, i) => i ? p : p[0].toUpperCase() + p.slice(1)).join(' · '), 60, 520); }
-    statRow(60, 570, 1060, [['Avg power', avgPower() ?? '–', 'W'], ['Avg speed', avgV, 'km/h'], ['Avg HR', avgHr() ?? '–', 'bpm']], 70, 'rgba(255,255,255,.06)');
-    statRow(60, 760, 1060, [['Ascent', Math.round(asc), 'm'], ['Avg cadence', avgC, 'rpm'], ['Energy', Math.round(S.energy / 1000), 'kJ']], 70, 'rgba(255,255,255,.06)');
-    panel(1160, 120, 720, 600, 'rgba(255,255,255,.05)'); drawMap(1160, 120, 720, 600, { all: true });
-    panel(1160, 740, 720, 300, 'rgba(255,255,255,.05)'); drawProfile(1190, 770, 660, 240, 0, R.len, { all: true });
+    const rk = await rideRank().catch(() => null), fd = await finishData().catch(e => (log('Finish card: ' + errText(e)), null));
+    bg(); const gr = x.createLinearGradient(0, 0, W, H); gr.addColorStop(0, '#1a1508'); gr.addColorStop(.6, C.bg); x.fillStyle = gr; x.fillRect(0, 0, W, H);
+    header('Finished'); x.textBaseline = 'alphabetic'; x.textAlign = 'left';
+    const T = (str, X, Y, font, col = C.txt, al = 'left') => { x.font = font; x.fillStyle = col; x.textAlign = al; x.fillText(str, X, Y); x.textAlign = 'left'; return x.measureText(str).width; };
+    const lab = (str, X, Y) => T(str.toUpperCase(), X, Y, `600 21px ${F}`, C.dim);
+    const sg = v => v == null ? '–' : (v < 0 ? '−' : '+') + fmtGap(v), sc = v => v == null ? C.dim : v <= 0 ? C.ok : C.bad;
+    T(`${R.name} · ${(R.len / 1000).toFixed(1)} km`, 60, 178, `800 64px ${F}`, C.acc);
+    const myT = fd ? fd.today.t : rk ? rk.myT : S.elapsed, tw = T(fmtTime(myT), 52, 350, `800 ${myT >= 3600 ? 140 : 170}px ${F}`);
+    if (fd && fd.best) T(`${sg(myT - fd.best.t)} vs RÄÄKKI best`, 52 + tw + 24, 340, `700 ${myT >= 3600 ? 38 : 44}px ${F}`, sc(myT - fd.best.t));
+    const parts = []; if (fd && fd.record) parts.push(['New RÄÄKKI best', C.acc]);
+    if (rk) (rk.first ? ['First RÄÄKKI ride on this route'] : []).concat(rk.parts).forEach(p => parts.push([p[0].toUpperCase() + p.slice(1), C.txt]));
+    { let X = 60; parts.slice(0, 3).forEach(([t, col], i) => { if (i) X += T(' · ', X, 425, `600 30px ${F}`, C.dim); X += T(t, X, 425, `600 30px ${F}`, col); }); }
+    // comparison table
+    panel(60, 460, 1060, 330, 'rgba(255,255,255,.055)'); lab('Comparison', 86, 500);
+    const cols = [[560, 'Time'], [690, 'Gap'], [810, 'Avg W'], [935, 'Avg HR'], [1080, 'W/beat']];
+    cols.forEach(([cx, h]) => T(h.toUpperCase(), cx, 540, `600 19px ${F}`, C.dim, 'right'));
+    (fd ? fd.rows : []).slice(0, 4).forEach((r, i) => { const Y = 590 + i * 54, me = i === 0;
+      x.fillStyle = 'rgba(255,255,255,.08)'; x.fillRect(86, Y - 38, 1008, 1);
+      x.fillStyle = r.col; x.beginPath(); x.arc(100, Y - 9, 7, 0, 7); x.fill();
+      const w = T(r.label, 118, Y, `${me ? 700 : 500} 27px ${F}`, me ? C.acc : C.txt); if (r.date) T(fmtDay(r.date).replace(/ \d{4}$/, ''), 118 + w + 10, Y, `400 22px ${F}`, C.dim);
+      const f = `${me ? 700 : 500} 27px ${F}`, cl = me ? C.acc : C.txt;
+      T(r.t != null ? fmtTime(r.t) : '–', 560, Y, f, cl, 'right'); T(me ? '–' : sg(fd.today.t - r.t), 690, Y, f, me ? cl : sc(fd.today.t - r.t), 'right');
+      T(r.p ?? '–', 810, Y, f, cl, 'right'); T(r.hr ?? '–', 935, Y, f, cl, 'right'); T(r.p && r.hr ? (r.p / r.hr).toFixed(2) : '–', 1080, Y, f, cl, 'right'); });
+    // gap to the RÄÄKKI best along the route
+    panel(60, 810, 1060, 230, 'rgba(255,255,255,.055)');
+    if (fd && fd.gap) {
+      lab('Gap to RÄÄKKI best along the route', 86, 850);
+      const g = fd.gap, n = g.length, X0 = 86, Wg = 1008, Y0 = 930, amp = Math.max(10, ...g.map(Math.abs)), yy = v => Y0 + v / amp * 50;
+      x.strokeStyle = 'rgba(255,255,255,.25)'; x.setLineDash([6, 6]); x.lineWidth = 1; x.beginPath(); x.moveTo(X0, Y0); x.lineTo(X0 + Wg, Y0); x.stroke(); x.setLineDash([]);
+      x.beginPath(); g.forEach((v, i) => { const X = X0 + i / (n - 1) * Wg; i ? x.lineTo(X, yy(v)) : x.moveTo(X, yy(v)); });
+      x.lineTo(X0 + Wg, Y0); x.lineTo(X0, Y0); x.closePath(); x.fillStyle = g[n - 1] <= 0 ? 'rgba(62,207,142,.18)' : 'rgba(255,107,94,.18)'; x.fill();
+      x.beginPath(); g.forEach((v, i) => { const X = X0 + i / (n - 1) * Wg; i ? x.lineTo(X, yy(v)) : x.moveTo(X, yy(v)); }); x.strokeStyle = g[n - 1] <= 0 ? C.ok : C.bad; x.lineWidth = 4; x.stroke();
+      const per = 5000 / GHOST_STEP; for (let i = per; i < n - per / 3; i += per) { const X = X0 + i / (n - 1) * Wg;
+        T(`${i * GHOST_STEP / 1000} km`, X, 1000, `400 18px ${F}`, C.dim, 'center'); T(sg(g[i]), X, 1028, `700 21px ${F}`, sc(g[i]), 'center'); }
+      T(sg(g[n - 1]), X0 + Wg, 1028, `700 21px ${F}`, sc(g[n - 1]), 'right');
+      if (fd.terrain) T(fd.terrain, X0 + Wg, 850, `400 18px ${F}`, C.dim, 'right');
+    } else { lab('Route profile', 86, 850); drawProfile(90, 870, 1000, 150, 0, R.len, { all: true }); }
+    // effort and pacing
+    panel(1160, 120, 720, 450, 'rgba(255,255,255,.055)'); lab('Effort', 1186, 160);
+    const kv = (X, Y, l, v, u) => { lab(l, X, Y); const w = T(String(v), X, Y + 46, `700 44px ${F}`); T(u, X + w + 8, Y + 46, `600 22px ${F}`, C.dim); };
+    kv(1186, 200, 'Avg power', avgPower() ?? '–', 'W'); kv(1356, 200, 'NP', fd?.np ?? '–', 'W'); kv(1496, 200, 'Avg speed', avgV, 'km/h');
+    kv(1186, 292, 'Avg HR', avgHr() ?? '–', 'bpm'); kv(1356, 292, 'Ascent', Math.round(asc), 'm'); kv(1496, 292, 'Energy', Math.round(S.energy / 1000), 'kJ');
+    if (fd && fd.pace) { const pc = fd.pace; lab('Pacing', 1186, 404);
+      const bar = (X, v, txt, col) => { const h = Math.round(56 * v / Math.max(pc.pa, pc.pb)); x.fillStyle = col; rr(X, 480 - h, 190, h, 8); x.fill(); T(txt, X + 95, 510, `400 22px ${F}`, C.dim, 'center'); };
+      bar(1186, pc.pa, `1st half ${pc.pa} W`, C.acc); bar(1396, pc.pb, `2nd half ${pc.pb} W · ${Math.round(pc.pb / pc.pa * 100)} %`, C.acc + 'aa');
+      if (pc.drift != null) { const w = T('HR drift ', 1610, 450, `400 24px ${F}`); T(`${pc.drift >= 0 ? '+' : '−'}${Math.abs(pc.drift).toFixed(1)} %`, 1610 + w, 450, `700 24px ${F}`, Math.abs(pc.drift) < 5 ? C.ok : C.bad);
+        T(Math.abs(pc.drift) < 5 ? 'steady effort' : 'heart rate crept up', 1610, 484, `400 22px ${F}`, C.dim); } }
+    // 5 km splits
+    panel(1160, 590, 720, 450, 'rgba(255,255,255,.055)');
+    if (fd && fd.splits.length) { lab(fd.best ? 'Where the time came from · 5 km splits' : '5 km splits', 1186, 630);
+      const sx = [[1200, 'km', 'left'], [1474, 'Today', 'right'], [1606, 'Best', 'right'], [1738, 'Gap', 'right'], [1852, 'W', 'right']];
+      sx.forEach(([X, h, al]) => T(h.toUpperCase(), X, 668, `600 19px ${F}`, C.dim, al));
+      const nS = Math.min(8, fd.splits.length), rh = nS > 6 ? Math.floor(318 / nS) : 53, fz = nS > 6 ? 22 : 25;
+      fd.splits.slice(0, nS).forEach((sp, i) => { const Y = 712 + i * rh; x.fillStyle = 'rgba(255,255,255,.08)'; x.fillRect(1186, Y - rh * .68, 668, 1);
+        const ff = `400 ${fz}px ${F}`; T(sp.name, 1200, Y, ff); T(fmtTime(sp.t), 1474, Y, ff, C.txt, 'right');
+        T(sp.bt != null ? fmtTime(sp.bt) : '–', 1606, Y, ff, C.txt, 'right'); T(sp.bt != null ? sg(sp.t - sp.bt) : '–', 1738, Y, ff, sp.bt != null ? sc(sp.t - sp.bt) : C.dim, 'right');
+        T(sp.p ?? '–', 1852, Y, ff, C.txt, 'right'); }); }
+    else { drawMap(1160, 590, 720, 450, { all: true }); }
   }
   const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.9));
   const out = await withExif(blob, { when: new Date() });    // no location: the finish card would show where the ride starts and ends
@@ -2643,10 +2845,14 @@ async function withExif(blob, { lat, lon, alt, when }) {
 }
 // Play A keeps pictures here (iOS opens the save sheet only from a tap on the screen); a tap on 📷 then saves them all at once
 const PICS = [];
-function picReminder() { if (PICS.length) setTimeout(() => toast(`📷 ${PICS.length} pictures not saved – tap 📷`), 1500); }
+function picReminder() { if (PICS.length) setTimeout(() => toast(`📷 ${PICS.length} pictures kept in RÄÄKKI – tap 📷 to save them to Photos`), 1500); }
+const PICS_ID = ' pics';
+async function picsStore() { try { await photoTx('readwrite', st => st.put({ id: PICS_ID, files: PICS.map(f => ({ name: f.name, type: f.type, blob: f })) })); } catch (e) { log('Pictures: not stored – ' + errText(e)); } }
+async function picsRestore() { try { const r = await photoTx('readonly', st => st.get(PICS_ID));
+  if (r && r.files && r.files.length) { for (const f of r.files) PICS.push(new File([f.blob], f.name, { type: f.type || 'image/jpeg' })); picBadge(); log(`Pictures kept from earlier: ${PICS.length}`); } } catch {} }
 function picBadge() { const n = PICS.length; $('btnShot').textContent = n ? `📷 ${n}` : '📷'; $('btn3dShot').textContent = n ? `📷 ${n}` : '📷'; }
 async function keepPicture() {
-  try { sfx('shutter'); const f = await viewShot(); PICS.push(f); picBadge(); toast(`📷 ${PICS.length} kept – tap 📷 to save`); log(`Picture kept (${PICS.length})`); }
+  try { sfx('shutter'); const f = await viewShot(); PICS.push(f); picBadge(); picsStore(); toast(`📷 ${PICS.length} kept – tap 📷 to save`); log(`Picture kept (${PICS.length})`); }
   catch (e) { log('Picture: ' + errText(e)); toast('Picture failed'); }
 }
 async function sharePictures() {
@@ -2654,7 +2860,7 @@ async function sharePictures() {
   try {
     if (navigator.canShare && navigator.canShare({ files })) { await navigator.share({ files }); }
     else for (const f of files) await shareFile(f);
-    PICS.splice(0, files.length); picBadge(); setStatus(`${files.length} pictures saved`); log(`Pictures shared: ${files.length}`);
+    PICS.splice(0, files.length); picBadge(); picsStore(); setStatus(`${files.length} pictures saved`); log(`Pictures shared: ${files.length}`);
   } catch (e) { if (e.name !== 'AbortError') log('Share: ' + errText(e)); }
 }
 $('btnShot').onclick = async () => {
@@ -3095,6 +3301,11 @@ const SFX = {
   shutter() {     // a new picture: mirror up and shutter, two short clicks
     const [ac, o] = sndOut(.7), t = ac.currentTime + .01;
     noiseHit(ac, o, t, .035, 1800, .9); noiseHit(ac, o, t + .075, .05, 1200, .7);
+  },
+  record() {      // a new RÄÄKKI best: a short rising brass fanfare with a bright bell on top
+    const [ac, o] = sndOut(.8), t = ac.currentTime + .02;
+    [[196, 0, .18], [261.6, .18, .18], [329.6, .36, .18], [392, .54, .9]].forEach(([f, d, l]) => { saw(ac, o, f, t + d, l, .1, 400, 2600); saw(ac, o, f * 2, t + d, l, .04, 600, 3200); });
+    partial(ac, o, 1568, .08, t + .54, 1.6); partial(ac, o, 2349, .05, t + .6, 1.2);
   },
   alarm() {       // Bluetooth lost: three falling beeps, twice
     const [ac, o] = sndOut(.5), t = ac.currentTime + .02;
